@@ -1,6 +1,7 @@
 import {
   Component,
   DestroyRef,
+  HostListener,
   PLATFORM_ID,
   computed,
   inject,
@@ -12,22 +13,31 @@ import {
   ALL_CUISINES,
   ALL_DIETARY_TAGS,
   CITY_HUBS,
-  IMAGE_ASSET_MAP,
 } from '../data/migrated-catalog';
 import type {
   AiRecommendationResponse,
   AiRestaurantAnalysis,
   DailyDish,
+  MatchFeedbackChoice,
   PriceTier,
+  RatingSnapshot,
+  Restaurant,
   ScoredRestaurant,
   SpiceLevel,
 } from '../models/restaurant.models';
 import { FoodieStoreService } from '../services/foodie-store.service';
 import {
+  SUPPORTED_DISPLAY_CURRENCIES,
+  formatDistanceLabel,
+  formatIsoPrice,
+} from '../utils/currency.util';
+import {
   CuisineAnalyticsChartComponent,
-  RestaurantRadarChartComponent,
+  RestaurantAnalyticsPanelComponent,
 } from './data-charts.component';
 import { RestaurantMapComponent } from './restaurant-map.component';
+
+type DetailTab = 'overview' | 'menu' | 'reviews' | 'insights' | 'ai';
 
 @Component({
   selector: 'app-dashboard',
@@ -35,68 +45,51 @@ import { RestaurantMapComponent } from './restaurant-map.component';
   imports: [
     FormsModule,
     CuisineAnalyticsChartComponent,
-    RestaurantRadarChartComponent,
+    RestaurantAnalyticsPanelComponent,
     RestaurantMapComponent,
   ],
   template: `
-    <div class="min-h-screen bg-[#FAF9F6] text-stone-900">
-      <!-- 3-Zone Sticky Navigation Bar -->
-      <header class="sticky top-0 z-40 bg-[#FAF9F6]/95 backdrop-blur border-b border-stone-200/80">
+    <div class="min-h-screen bg-[#FAF8F5] text-stone-900">
+      <!-- Sticky Navigation Bar -->
+      <header class="sticky top-0 z-40 bg-[#FAF8F5]/95 backdrop-blur border-b border-stone-200/80">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <div class="flex items-center gap-3 min-w-0">
             <a
               href="#discover-section"
               (click)="scrollToSection('discover-section', $event)"
-              class="font-display text-2xl font-semibold tracking-tight text-stone-900 no-underline whitespace-nowrap"
+              class="font-display text-2xl font-bold tracking-tight text-stone-900 no-underline whitespace-nowrap"
             >
               foodie
             </a>
             <span class="hidden sm:inline text-stone-300" aria-hidden="true">|</span>
-            <span class="hidden sm:inline text-xs text-stone-500 truncate">
-              {{ store.locationLabel() }}
+            <span class="hidden sm:inline text-xs text-stone-600 truncate">
+              {{ store.locationLabel() }} ({{ store.currency().currencyCode }})
             </span>
           </div>
 
           <nav class="hidden md:flex items-center gap-6" aria-label="Primary sections">
-            <a
-              href="#discover-section"
-              (click)="scrollToSection('discover-section', $event)"
-              class="text-sm font-medium text-stone-700 hover:text-[#C83228] transition-colors whitespace-nowrap"
-            >
-              Discover
-            </a>
-            <a
-              href="#map-section"
-              (click)="scrollToSection('map-section', $event)"
-              class="text-sm font-medium text-stone-700 hover:text-[#C83228] transition-colors whitespace-nowrap"
-            >
-              Map
-            </a>
-            <a
-              href="#concierge-section"
-              (click)="scrollToSection('concierge-section', $event)"
-              class="text-sm font-medium text-stone-700 hover:text-[#C83228] transition-colors whitespace-nowrap"
-            >
-              Concierge
-            </a>
-            <a
-              href="#analytics-section"
-              (click)="scrollToSection('analytics-section', $event)"
-              class="text-sm font-medium text-stone-700 hover:text-[#C83228] transition-colors whitespace-nowrap"
-            >
-              Analytics
-            </a>
-            <a
-              href="#preferences-section"
-              (click)="scrollToSection('preferences-section', $event)"
-              class="text-sm font-medium text-stone-700 hover:text-[#C83228] transition-colors whitespace-nowrap"
-            >
-              Preferences
-            </a>
+            <a href="#discover-section" (click)="scrollToSection('discover-section', $event)" class="text-sm font-medium text-stone-700 hover:text-[#C83228] transition-colors whitespace-nowrap">Discover</a>
+            <a href="#map-section" (click)="scrollToSection('map-section', $event)" class="text-sm font-medium text-stone-700 hover:text-[#C83228] transition-colors whitespace-nowrap">Map</a>
+            <a href="#concierge-section" (click)="scrollToSection('concierge-section', $event)" class="text-sm font-medium text-stone-700 hover:text-[#C83228] transition-colors whitespace-nowrap">AI Concierge</a>
+            <a href="#analytics-section" (click)="scrollToSection('analytics-section', $event)" class="text-sm font-medium text-stone-700 hover:text-[#C83228] transition-colors whitespace-nowrap">Analytics</a>
+            <a href="#preferences-section" (click)="scrollToSection('preferences-section', $event)" class="text-sm font-medium text-stone-700 hover:text-[#C83228] transition-colors whitespace-nowrap">Preferences</a>
           </nav>
 
-          <div class="flex items-center gap-3 shrink-0">
-            <span class="hidden lg:inline text-xs font-medium text-stone-600 max-w-[160px] truncate">
+          <div class="flex items-center gap-2.5 shrink-0">
+            <!-- Display Currency Selector -->
+            <label for="displayCurrencySelect" class="sr-only">Display currency</label>
+            <select
+              id="displayCurrencySelect"
+              [ngModel]="store.displayCurrencyCode()"
+              (ngModelChange)="store.setDisplayCurrency($event)"
+              class="px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-medium text-stone-800 focus:outline-none focus:ring-2 focus:ring-[#C83228]/20"
+            >
+              @for (cur of supportedCurrencies; track cur.code) {
+                <option [value]="cur.code">{{ cur.label }}</option>
+              }
+            </select>
+
+            <span class="hidden lg:inline text-xs font-medium text-stone-600 max-w-[140px] truncate">
               {{ store.userProfile()?.displayName || store.currentUser()?.email }}
             </span>
             <button
@@ -109,19 +102,19 @@ import { RestaurantMapComponent } from './restaurant-map.component';
           </div>
         </div>
 
-        <!-- Compact Mobile Nav -->
+        <!-- Mobile Nav -->
         <div class="md:hidden border-t border-stone-200/70 px-4 py-2 flex items-center justify-between gap-3 overflow-x-auto">
           <a href="#discover-section" (click)="scrollToSection('discover-section', $event)" class="text-xs font-medium text-stone-700 whitespace-nowrap">Discover</a>
           <a href="#map-section" (click)="scrollToSection('map-section', $event)" class="text-xs font-medium text-stone-700 whitespace-nowrap">Map</a>
-          <a href="#concierge-section" (click)="scrollToSection('concierge-section', $event)" class="text-xs font-medium text-stone-700 whitespace-nowrap">Concierge</a>
+          <a href="#concierge-section" (click)="scrollToSection('concierge-section', $event)" class="text-xs font-medium text-stone-700 whitespace-nowrap">AI Concierge</a>
           <a href="#analytics-section" (click)="scrollToSection('analytics-section', $event)" class="text-xs font-medium text-stone-700 whitespace-nowrap">Analytics</a>
           <a href="#preferences-section" (click)="scrollToSection('preferences-section', $event)" class="text-xs font-medium text-stone-700 whitespace-nowrap">Preferences</a>
         </div>
       </header>
 
-      <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-12">
+      <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-10">
         @if (store.syncError()) {
-          <div class="p-4 rounded-xl bg-red-50 border border-red-200 text-red-900 text-sm flex flex-wrap items-center justify-between gap-4">
+          <div class="p-4 rounded-xl bg-red-50 border border-red-200 text-red-900 text-sm flex flex-wrap items-center justify-between gap-4" role="alert">
             <span>{{ store.syncError() }}</span>
             <button
               type="button"
@@ -134,102 +127,139 @@ import { RestaurantMapComponent } from './restaurant-map.component';
           </div>
         }
 
-        <!-- Hero Discovery & Editorial Showcase -->
+        @if (store.fxError() && store.displayCurrencyCode() !== 'LOCAL') {
+          <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+            Currency conversion notice: {{ store.fxError() }} Showing original local prices.
+          </div>
+        }
+
+        <!-- Hero Discovery & Location Controls -->
         <section id="discover-section" class="space-y-6 animate-fade-up">
-          <div class="rounded-2xl bg-gradient-to-br from-white via-[#FAF9F6] to-[#F4ECE3] border border-stone-200/90 p-6 sm:p-8 shadow-sm">
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-              <div class="lg:col-span-8 space-y-4">
-                <div class="flex flex-wrap items-center gap-3 text-xs font-medium text-[#C83228]">
-                  <span>Personalized Nearby Restaurants</span>
-                  <span class="text-stone-300" aria-hidden="true">·</span>
-                  <span class="text-stone-600 font-mono tabular-nums">{{ store.restaurants().length }} Restaurants</span>
-                  <span class="text-stone-300" aria-hidden="true">·</span>
-                  <span class="text-stone-600 font-mono tabular-nums">{{ store.totalMigratedReviews().toLocaleString() }} Reviews</span>
-                </div>
-
-                <h1 class="font-display text-3xl sm:text-4xl lg:text-[42px] font-semibold tracking-tight text-stone-900 leading-[1.12]">
-                  Best Restaurants near you, ranked one by one
-                </h1>
-
-                <p class="text-sm sm:text-base text-stone-600 max-w-2xl leading-relaxed">
-                  Ordered live by GPS proximity, dietary fit, daily menu pricing, and your continuously retrained recommendation model.
-                </p>
-
-                <!-- Location Switcher -->
-                <div class="pt-1 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    (click)="handleDetectGps()"
-                    [disabled]="gpsBusy()"
-                    class="px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap disabled:opacity-50"
-                  >
-                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M12 21s-6-5.33-6-10a6 6 0 1 1 12 0c0 4.67-6 10-6 10z"/>
-                      <circle cx="12" cy="11" r="2.2"/>
-                    </svg>
-                    <span>{{ gpsBusy() ? 'Locating...' : 'Use Live GPS' }}</span>
-                  </button>
-                  @for (hub of cityHubs; track hub.id) {
-                    <button
-                      type="button"
-                      (click)="store.selectCityHub(hub.id); visibleCount.set(12)"
-                      class="px-3.5 py-2 rounded-xl border text-xs font-medium transition-all whitespace-nowrap"
-                      [class]="!store.usingLiveGps() && store.activeHubId() === hub.id
-                        ? 'border-[#C83228] bg-[#C83228] text-white font-semibold shadow-xs'
-                        : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300 hover:bg-stone-50'"
-                    >
-                      {{ hub.name }}
-                    </button>
-                  }
-                </div>
+          <div class="rounded-2xl bg-gradient-to-br from-white via-[#FAF8F5] to-[#F4ECE3] border border-stone-200/90 p-6 sm:p-8 shadow-sm space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex flex-wrap items-center gap-2.5 text-xs font-medium text-[#C83228]">
+                <span>Nearby Restaurant Discovery</span>
+                <span class="text-stone-300" aria-hidden="true">·</span>
+                <span class="text-stone-700 font-stats tabular-nums">{{ store.restaurants().length }} venues found</span>
+                <span class="text-stone-300" aria-hidden="true">·</span>
+                <span class="text-stone-600">Source: {{ providerDisplayName() }}</span>
               </div>
-
-              <!-- Editorial Culinary Collage Preview -->
-              <div class="hidden lg:grid lg:col-span-4 grid-cols-2 gap-2.5">
-                <div class="col-span-2 h-28 rounded-xl overflow-hidden border border-stone-200/80 bg-stone-100">
-                  <img
-                    [src]="imageFor('hero_table')"
-                    alt="Wood-fired artisan spread"
-                    referrerpolicy="no-referrer"
-                    class="w-full h-full object-cover"
-                  />
-                </div>
-                <div class="h-24 rounded-xl overflow-hidden border border-stone-200/80 bg-stone-100">
-                  <img
-                    [src]="imageFor('indian_artisan')"
-                    alt="Spiced Indian dishes"
-                    referrerpolicy="no-referrer"
-                    class="w-full h-full object-cover"
-                  />
-                </div>
-                <div class="h-24 rounded-xl overflow-hidden border border-stone-200/80 bg-stone-100">
-                  <img
-                    [src]="imageFor('mediterranean_bowl')"
-                    alt="Fresh Mediterranean harvest bowl"
-                    referrerpolicy="no-referrer"
-                    class="w-full h-full object-cover"
-                  />
-                </div>
+              <div class="flex items-center gap-2 text-xs text-stone-500">
+                @if (store.lastPlacesUpdatedAt(); as updated) {
+                  <span>Refreshed {{ formatTimeShort(updated) }}</span>
+                }
+                <button
+                  type="button"
+                  (click)="refreshPlaces()"
+                  [disabled]="store.loadingPlaces()"
+                  class="px-3 py-1 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 font-semibold transition-colors disabled:opacity-50"
+                >
+                  {{ store.loadingPlaces() ? 'Refreshing...' : 'Refresh' }}
+                </button>
               </div>
             </div>
 
+            <div class="space-y-2 max-w-3xl">
+              <h1 class="font-display text-3xl sm:text-4xl font-bold tracking-tight text-stone-900 leading-[1.15]">
+                Authentic restaurants near {{ store.locationLabel() }}
+              </h1>
+              <p class="text-sm sm:text-base text-stone-600 leading-relaxed">
+                Ranked using your cuisine, dietary, and budget preferences, straight-line and route distance, verified customer ratings, and past feedback.
+              </p>
+            </div>
+
+            <!-- Location Permission, Manual Search, Hubs & Radius -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-1">
+              <form (ngSubmit)="handleLocationSearch()" class="lg:col-span-7 flex flex-col sm:flex-row gap-2">
+                <label for="manualLocationInput" class="sr-only">Enter a city, neighborhood, or street address</label>
+                <input
+                  id="manualLocationInput"
+                  name="manualLocationInput"
+                  type="text"
+                  [(ngModel)]="manualLocationQuery"
+                  placeholder="Search any city or neighborhood worldwide (e.g. Tokyo, Soho London, Indiranagar)..."
+                  class="flex-1 px-4 py-2.5 rounded-xl border border-stone-300 bg-white text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#C83228]/20 focus:border-[#C83228]"
+                />
+                <button
+                  type="submit"
+                  [disabled]="locationSearchBusy()"
+                  class="px-4 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                >
+                  {{ locationSearchBusy() ? 'Locating...' : 'Set Location' }}
+                </button>
+              </form>
+
+              <div class="lg:col-span-5 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  (click)="handleDetectGps()"
+                  [disabled]="gpsBusy()"
+                  class="px-4 py-2.5 rounded-xl bg-[#C83228] hover:bg-[#AE271E] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all whitespace-nowrap disabled:opacity-50"
+                >
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 21s-6-5.33-6-10a6 6 0 1 1 12 0c0 4.67-6 10-6 10z"/>
+                    <circle cx="12" cy="11" r="2.2"/>
+                  </svg>
+                  <span>{{ gpsBusy() ? 'Locating...' : 'Use Live GPS' }}</span>
+                </button>
+
+                <label for="radiusSelect" class="sr-only">Search radius</label>
+                <select
+                  id="radiusSelect"
+                  [ngModel]="store.maxDistanceMeters()"
+                  (ngModelChange)="store.setRadiusRange($event); visibleCount.set(12)"
+                  class="px-3 py-2.5 rounded-xl border border-stone-300 bg-white text-xs font-semibold text-stone-800"
+                >
+                  <option [ngValue]="1000">Within 1 km</option>
+                  <option [ngValue]="3000">Within 3 km</option>
+                  <option [ngValue]="5000">Within 5 km</option>
+                  <option [ngValue]="10000">Within 10 km</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- International City Quick Hubs -->
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs text-stone-500">Quick hubs:</span>
+              @for (hub of cityHubs; track hub.id) {
+                <button
+                  type="button"
+                  (click)="store.selectCityHub(hub.id); visibleCount.set(12)"
+                  class="px-3 py-1.5 rounded-xl border text-xs font-medium transition-all whitespace-nowrap"
+                  [class]="!store.usingLiveGps() && store.activeHubId() === hub.id
+                    ? 'border-[#C83228] bg-[#C83228] text-white font-semibold shadow-xs'
+                    : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300 hover:bg-stone-50'"
+                >
+                  {{ hub.name }}
+                </button>
+              }
+            </div>
+
             @if (gpsMessage()) {
-              <p class="mt-3 text-xs text-stone-600">{{ gpsMessage() }}</p>
+              <p class="text-xs text-stone-700 bg-white/80 border border-stone-200 rounded-lg px-3 py-2">{{ gpsMessage() }}</p>
+            }
+            @if (locationSearchError()) {
+              <p class="text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{{ locationSearchError() }}</p>
+            }
+            @if (store.placesProviderStatus() && store.placesSource() !== 'google_places') {
+              <p class="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                Data source notice: {{ store.placesProviderStatus() }} Falling back to OpenStreetMap venues (ratings and photos are unavailable unless provided by Google Places or community reviews).
+              </p>
             }
           </div>
 
           <!-- Search, Sort, Cuisine & Dietary Filters -->
-          <div class="p-4 sm:p-5 rounded-2xl bg-white border border-stone-200/80 space-y-4">
+          <div class="p-4 sm:p-5 rounded-2xl bg-white border border-stone-200/80 space-y-4 shadow-xs">
             <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
               <div class="md:col-span-7">
-                <label for="restaurantSearch" class="sr-only">Search Restaurants, dishes, or neighborhoods</label>
+                <label for="restaurantSearch" class="sr-only">Search restaurants, cuisines, or neighborhoods</label>
                 <input
                   id="restaurantSearch"
                   type="search"
                   [ngModel]="store.searchQuery()"
                   (ngModelChange)="store.searchQuery.set($event); visibleCount.set(12)"
-                  placeholder="Search Restaurants, daily dishes, neighborhoods..."
-                  class="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-[#FAF9F6] text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#C83228]/20 focus:border-[#C83228]"
+                  placeholder="Filter loaded restaurants by name, cuisine, dish, or street..."
+                  class="w-full px-4 py-2.5 rounded-xl border border-stone-200 bg-[#FAF8F5] text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#C83228]/20 focus:border-[#C83228]"
                 />
               </div>
               <div class="md:col-span-5 flex items-center gap-2">
@@ -238,7 +268,7 @@ import { RestaurantMapComponent } from './restaurant-map.component';
                   id="sortModeSelect"
                   [ngModel]="store.sortMode()"
                   (ngModelChange)="store.sortMode.set($event)"
-                  class="w-full px-3.5 py-2.5 rounded-xl border border-stone-200 bg-[#FAF9F6] text-sm font-medium text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#C83228]/20 focus:border-[#C83228]"
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-stone-200 bg-[#FAF8F5] text-sm font-medium text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#C83228]/20 focus:border-[#C83228]"
                 >
                   <option value="recommended_nearby">Best Recommended Nearby</option>
                   <option value="nearest_only">Closest Distance First</option>
@@ -247,7 +277,6 @@ import { RestaurantMapComponent } from './restaurant-map.component';
               </div>
             </div>
 
-            <!-- Cuisine Filter Buttons -->
             <div class="flex flex-wrap items-center gap-1.5">
               <span class="text-xs font-medium text-stone-500 mr-1">Cuisine:</span>
               <button
@@ -270,7 +299,6 @@ import { RestaurantMapComponent } from './restaurant-map.component';
               }
             </div>
 
-            <!-- Dietary Filter Buttons -->
             <div class="flex flex-wrap items-center gap-1.5">
               <span class="text-xs font-medium text-stone-500 mr-1">Dietary:</span>
               <button
@@ -294,31 +322,61 @@ import { RestaurantMapComponent } from './restaurant-map.component';
             </div>
           </div>
 
-          <!-- #1 Best Nearby Restaurant Spotlight -->
-          @if (!store.dataReady() && store.restaurants().length === 0) {
-            <div class="p-8 rounded-2xl bg-white border border-stone-200/80 text-center space-y-2">
-              <p class="font-display text-xl font-semibold text-stone-900">Loading nearby real restaurants and maps...</p>
-              <p class="text-sm text-stone-600">Discovering real dining venues starting from 10 meters outward.</p>
+          @if (store.placesError()) {
+            <div class="p-4 rounded-xl bg-red-50 border border-red-200 text-red-900 text-sm flex items-center justify-between gap-4">
+              <span>{{ store.placesError() }}</span>
+              <button type="button" (click)="refreshPlaces()" class="px-3.5 py-1.5 rounded-lg bg-red-900 text-white text-xs font-semibold">Retry</button>
+            </div>
+          }
+
+          <!-- Loading Skeleton or #1 Spotlight -->
+          @if (store.loadingPlaces() && store.restaurants().length === 0) {
+            <div class="p-8 rounded-2xl bg-white border border-stone-200/80 text-center space-y-3 animate-pulse">
+              <div class="w-8 h-8 rounded-full border-2 border-[#C83228] border-t-transparent animate-spin mx-auto"></div>
+              <p class="font-display text-xl font-semibold text-stone-900">Discovering real nearby restaurants...</p>
+              <p class="text-sm text-stone-600">Checking local coordinates and verified place records.</p>
             </div>
           } @else if (topMatch(); as best) {
             <article class="group rounded-2xl bg-white border border-stone-200/90 overflow-hidden shadow-sm hover:shadow-md transition-shadow animate-panel-in">
               <div class="grid grid-cols-1 lg:grid-cols-12">
-                <div class="lg:col-span-5 relative min-h-[260px] bg-stone-100 overflow-hidden">
-                  <img
-                    [src]="imageFor(best.restaurant.imageKey)"
-                    [alt]="best.restaurant.name"
-                    referrerpolicy="no-referrer"
-                    class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-                  />
-                  <div class="absolute inset-0 bg-gradient-to-t from-stone-950/60 via-transparent to-transparent"></div>
-                  <div class="absolute top-4 left-4 px-3 py-1.5 rounded-lg bg-white/95 text-stone-900 text-xs font-semibold shadow-sm font-mono tabular-nums">
-                    #1 Best Nearby Restaurant · {{ best.matchScore }}% match
+                <!-- Authentic Restaurant Photo or Clean Placeholder -->
+                <div class="lg:col-span-5 relative min-h-[260px] bg-stone-100 overflow-hidden flex items-center justify-center">
+                  @if (primaryPhoto(best.restaurant); as photo) {
+                    <img
+                      [src]="photo.url"
+                      [alt]="best.restaurant.name"
+                      loading="eager"
+                      (error)="markPhotoBroken(photo.url)"
+                      class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                    />
+                    <div class="absolute inset-0 bg-gradient-to-t from-stone-950/65 via-transparent to-transparent"></div>
+                    @if (photo.attributions.length > 0) {
+                      <span class="absolute bottom-2 right-3 text-[10px] text-white/80">
+                        Photo: {{ photo.attributions[0].displayName }}
+                      </span>
+                    }
+                  } @else {
+                    <div class="p-6 text-center space-y-2 text-stone-500">
+                      <svg class="w-10 h-10 mx-auto text-stone-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                        <rect x="3" y="5" width="18" height="14" rx="2"/>
+                        <circle cx="8.5" cy="10.5" r="1.5"/>
+                        <path d="m21 15-5-5L5 19"/>
+                      </svg>
+                      <p class="text-xs font-medium text-stone-600">Restaurant photo unavailable</p>
+                    </div>
+                  }
+
+                  <div class="absolute top-4 left-4 px-3 py-1.5 rounded-lg bg-white/95 text-stone-900 text-xs font-semibold shadow-xs">
+                    #1 Top Recommendation
                   </div>
-                  <div class="absolute bottom-4 left-4 right-4 text-white">
-                    <p class="text-xs font-mono opacity-90 tabular-nums">
-                      {{ best.distanceKm.toFixed(1) }} km away · {{ best.etaMinutes }} min ETA · {{ best.restaurant.priceTier }}
-                    </p>
-                  </div>
+                  @if (best.restaurant.openNow !== null && best.restaurant.openNow !== undefined) {
+                    <div
+                      class="absolute top-4 right-4 px-2.5 py-1 rounded-lg text-xs font-semibold shadow-xs"
+                      [class]="best.restaurant.openNow ? 'bg-emerald-700 text-white' : 'bg-stone-800 text-white'"
+                    >
+                      {{ best.restaurant.openNow ? 'Open Now' : 'Closed' }}
+                    </div>
+                  }
                 </div>
 
                 <div class="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between gap-5">
@@ -327,63 +385,53 @@ import { RestaurantMapComponent } from './restaurant-map.component';
                       <p class="text-xs font-semibold text-[#C83228]">
                         {{ best.restaurant.cuisine }} · {{ best.restaurant.neighborhood }}
                       </p>
-                      <span class="font-mono text-xs font-semibold text-stone-900 tabular-nums">
-                        {{ best.restaurant.rating.toFixed(2) }}★ · {{ best.restaurant.reviewCount }} reviews · {{ best.restaurant.sentimentScore }}% positive
-                      </span>
+                      @if (best.restaurant.rating != null) {
+                        <span class="font-stats text-xs font-semibold text-stone-900 tabular-nums">
+                          {{ best.restaurant.rating.toFixed(2) }}★ · {{ best.restaurant.reviewCount.toLocaleString() }} reviews
+                        </span>
+                      } @else {
+                        <span class="text-xs text-stone-500">No verified rating yet</span>
+                      }
                     </div>
 
-                    <h2 class="font-display text-2xl sm:text-3xl font-semibold text-stone-900">
+                    <h2 class="font-display text-2xl sm:text-3xl font-bold text-stone-900">
                       {{ best.restaurant.name }}
                     </h2>
 
-                    <p class="text-sm text-stone-600">
-                      {{ best.restaurant.address }}
-                    </p>
+                    <p class="text-sm text-stone-600">{{ best.restaurant.address }}</p>
 
-                    <!-- Mini Quality Score Strip -->
-                    <div class="grid grid-cols-5 gap-2 py-2 border-y border-stone-200/70 text-center">
-                      <div>
-                        <p class="text-[10px] text-stone-500">Flavor</p>
-                        <p class="font-mono text-xs font-semibold text-stone-900 tabular-nums">{{ best.restaurant.dimensionScores.flavor }}</p>
-                      </div>
-                      <div>
-                        <p class="text-[10px] text-stone-500">Fresh</p>
-                        <p class="font-mono text-xs font-semibold text-stone-900 tabular-nums">{{ best.restaurant.dimensionScores.freshness }}</p>
-                      </div>
-                      <div>
-                        <p class="text-[10px] text-stone-500">Value</p>
-                        <p class="font-mono text-xs font-semibold text-stone-900 tabular-nums">{{ best.restaurant.dimensionScores.value }}</p>
-                      </div>
-                      <div>
-                        <p class="text-[10px] text-stone-500">Speed</p>
-                        <p class="font-mono text-xs font-semibold text-stone-900 tabular-nums">{{ best.restaurant.dimensionScores.speed }}</p>
-                      </div>
-                      <div>
-                        <p class="text-[10px] text-stone-500">Dietary</p>
-                        <p class="font-mono text-xs font-semibold text-[#C83228] tabular-nums">{{ best.restaurant.dimensionScores.dietaryClarity }}</p>
-                      </div>
+                    <div class="flex flex-wrap items-center gap-3 text-xs text-stone-700 font-stats tabular-nums">
+                      <span>Straight-line: {{ formatDist(best.distanceKm) }}</span>
+                      @if (best.routeDistanceKm != null) {
+                        <span>· Route: {{ best.routeDistanceKm }} km (~{{ best.etaMinutes }} min drive)</span>
+                      } @else if (best.etaMinutes != null) {
+                        <span>· Est. travel: ~{{ best.etaMinutes }} min</span>
+                      }
+                      @if (priceSummary(best.restaurant); as priceInfo) {
+                        <span>· {{ priceInfo }}</span>
+                      }
                     </div>
 
-                    <p class="text-xs text-stone-600">
-                      Why #1 for you: {{ best.matchReasons.join(' · ') }}
+                    <p class="text-xs sm:text-sm text-stone-800 bg-[#FAF8F5] border border-stone-200/80 rounded-xl p-3">
+                      {{ best.recommendationSummary }}
                     </p>
 
-                    <!-- Top Recommended Daily Dish -->
-                    <div class="p-4 rounded-xl bg-[#FAF9F6] border border-stone-200/80 space-y-1">
-                      <div class="flex items-center justify-between gap-3">
-                        <span class="text-xs font-medium text-stone-500">Top Recommended Today</span>
-                        <span class="font-mono text-sm font-semibold text-stone-900 tabular-nums">
-                          {{ store.currency().currencySymbol }}{{ best.topDish.dish.price }}
-                        </span>
+                    @if (best.topDish; as top) {
+                      <div class="p-4 rounded-xl bg-[#FAF8F5] border border-stone-200/80 space-y-1">
+                        <div class="flex items-center justify-between gap-3">
+                          <span class="text-xs font-medium text-stone-500">
+                            {{ best.restaurant.menuType === 'daily' ? "Today's Top Menu Option" : 'Verified Menu Highlight' }}
+                          </span>
+                          <span class="font-stats text-sm font-semibold text-stone-900 tabular-nums">
+                            {{ formatMoney(top.dish.price, top.dish.currencyCode || best.restaurant.currencyCode).text }}
+                          </span>
+                        </div>
+                        <p class="text-sm font-semibold text-stone-900">{{ top.dish.name }}</p>
+                        @if (top.dish.description) {
+                          <p class="text-xs text-stone-600 leading-relaxed">{{ top.dish.description }}</p>
+                        }
                       </div>
-                      <p class="text-sm font-semibold text-stone-900">{{ best.topDish.dish.name }}</p>
-                      <p class="text-xs text-stone-600 leading-relaxed">
-                        {{ best.topDish.dish.description }}
-                      </p>
-                      <p class="text-xs text-stone-500 font-mono tabular-nums pt-1">
-                        {{ best.topDish.dish.calories }} kcal · {{ best.topDish.dish.proteinGrams }}g protein · {{ best.topDish.dish.dietaryTags.join(', ') }}
-                      </p>
-                    </div>
+                    }
                   </div>
 
                   <div class="flex flex-wrap items-center gap-3">
@@ -392,7 +440,7 @@ import { RestaurantMapComponent } from './restaurant-map.component';
                       (click)="openRestaurantDetail(best)"
                       class="px-5 py-2.5 rounded-xl bg-[#C83228] hover:bg-[#AE271E] text-white text-sm font-semibold shadow-xs transition-all active:scale-[0.98]"
                     >
-                      Open Daily Menu &amp; Analytics
+                      View Details, Insights &amp; AI Analysis
                     </button>
                     <a
                       [href]="directionsUrl(best)"
@@ -409,25 +457,10 @@ import { RestaurantMapComponent } from './restaurant-map.component';
                 </div>
               </div>
             </article>
-          } @else if (store.restaurants().length === 0) {
-            <div class="p-8 rounded-2xl bg-white border border-stone-200/80 text-center space-y-3">
-              <p class="font-display text-xl font-semibold text-stone-900">No Restaurants loaded from Cloud Firestore yet</p>
-              <p class="text-sm text-stone-600 max-w-lg mx-auto">
-                Click below to migrate all 112 Restaurants, daily menus, and 12,700+ training reviews into your Cloud Firestore database.
-              </p>
-              <button
-                type="button"
-                (click)="handleResyncDatabase()"
-                [disabled]="resyncBusy()"
-                class="px-5 py-2.5 rounded-xl bg-[#C83228] hover:bg-[#AE271E] text-white text-xs font-semibold disabled:opacity-50"
-              >
-                {{ resyncBusy() ? 'Migrating 112 Restaurants...' : 'Migrate & Sync Cloud Database Now' }}
-              </button>
-            </div>
           } @else {
             <div class="p-8 rounded-2xl bg-white border border-stone-200/80 text-center space-y-3">
-              <p class="font-display text-xl font-semibold text-stone-900">No matching Restaurants found</p>
-              <p class="text-sm text-stone-600">Try clearing a dietary filter or switching search terms.</p>
+              <p class="font-display text-xl font-semibold text-stone-900">No matching restaurants found</p>
+              <p class="text-sm text-stone-600">Try clearing filters, expanding your search radius, or choosing a different location.</p>
               <button
                 type="button"
                 (click)="resetFilters()"
@@ -438,15 +471,15 @@ import { RestaurantMapComponent } from './restaurant-map.component';
             </div>
           }
 
-          <!-- Sequential Ranked Nearby Restaurants List (#1, #2, #3...) -->
+          <!-- Ranked Restaurants Grid -->
           @if (rankedList().length > 0) {
             <div class="space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <h2 class="font-display text-xl sm:text-2xl font-semibold text-stone-900">
-                  Nearby Restaurant Rankings (1 by 1)
+                <h2 class="font-display text-xl sm:text-2xl font-bold text-stone-900">
+                  Nearby Restaurants
                 </h2>
-                <span class="font-mono text-xs text-stone-500 tabular-nums">
-                  Showing {{ visibleRestaurants().length }} of {{ rankedList().length }} matched Restaurants
+                <span class="font-stats text-xs text-stone-500 tabular-nums">
+                  Showing {{ visibleRestaurants().length }} of {{ rankedList().length }} matched venues
                 </span>
               </div>
 
@@ -454,70 +487,102 @@ import { RestaurantMapComponent } from './restaurant-map.component';
                 @for (item of visibleRestaurants(); track item.restaurant.id) {
                   <article class="group rounded-2xl bg-white border border-stone-200/80 overflow-hidden flex flex-col justify-between hover:border-stone-300 hover:shadow-md transition-all">
                     <div>
-                      <div class="relative h-44 bg-stone-100 overflow-hidden">
-                        <img
-                          [src]="imageFor(item.restaurant.imageKey)"
-                          [alt]="item.restaurant.name"
-                          referrerpolicy="no-referrer"
-                          loading="lazy"
-                          class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
-                        />
-                        <div class="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-white/95 text-stone-900 text-xs font-mono font-semibold shadow-sm tabular-nums">
-                          #{{ item.rank }} · {{ item.distanceKm.toFixed(1) }} km
+                      <div class="relative h-44 bg-stone-100 overflow-hidden flex items-center justify-center">
+                        @if (primaryPhoto(item.restaurant); as photo) {
+                          <img
+                            [src]="photo.url"
+                            [alt]="item.restaurant.name"
+                            loading="lazy"
+                            (error)="markPhotoBroken(photo.url)"
+                            class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                          />
+                        } @else {
+                          <div class="text-center px-4 text-stone-500">
+                            <svg class="w-8 h-8 mx-auto text-stone-300 mb-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                              <rect x="3" y="5" width="18" height="14" rx="2"/>
+                              <circle cx="8.5" cy="10.5" r="1.5"/>
+                              <path d="m21 15-5-5L5 19"/>
+                            </svg>
+                            <p class="text-[11px] font-medium">Restaurant photo unavailable</p>
+                          </div>
+                        }
+                        <div class="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-white/95 text-stone-900 text-xs font-stats font-semibold shadow-xs tabular-nums">
+                          #{{ item.rank }} · {{ formatDist(item.distanceKm) }}
                         </div>
-                        <div class="absolute top-3 right-3 px-2.5 py-1 rounded-md bg-stone-900/85 text-white text-xs font-mono font-semibold tabular-nums">
-                          {{ item.matchScore }}% fit
-                        </div>
+                        @if (item.restaurant.openNow !== null && item.restaurant.openNow !== undefined) {
+                          <div
+                            class="absolute top-3 right-3 px-2 py-1 rounded-md text-[11px] font-semibold"
+                            [class]="item.restaurant.openNow ? 'bg-emerald-700/90 text-white' : 'bg-stone-900/80 text-white'"
+                          >
+                            {{ item.restaurant.openNow ? 'Open' : 'Closed' }}
+                          </div>
+                        }
                       </div>
 
-                      <!-- Subtle Match Score Bar -->
-                      <div class="h-1 w-full bg-stone-100">
-                        <div class="h-full bg-[#C83228]" [style.width.%]="item.matchScore"></div>
-                      </div>
-
-                      <div class="p-5 space-y-3">
+                      <div class="p-5 space-y-2.5">
                         <div class="flex items-start justify-between gap-2">
                           <div class="min-w-0">
-                            <p class="text-xs font-medium text-[#C83228]">
+                            <p class="text-xs font-semibold text-[#C83228]">
                               {{ item.restaurant.cuisine }} · {{ item.restaurant.neighborhood }}
                             </p>
-                            <h3 class="font-display text-lg font-semibold text-stone-900 leading-snug truncate">
+                            <h3 class="font-display text-lg font-bold text-stone-900 leading-snug truncate">
                               {{ item.restaurant.name }}
                             </h3>
                           </div>
-                          <span class="font-mono text-xs font-semibold text-stone-900 shrink-0 tabular-nums">
-                            {{ item.restaurant.rating.toFixed(1) }}★
-                          </span>
-                        </div>
-
-                        <p class="text-xs text-stone-500 truncate">
-                          {{ item.restaurant.address }}
-                        </p>
-
-                        <p class="text-xs text-stone-600 font-mono tabular-nums">
-                          {{ item.etaMinutes }} min · Avg {{ store.currency().currencySymbol }}{{ item.restaurant.avgPrice }} ({{ item.restaurant.priceTier }}) · {{ item.restaurant.reviewCount }} reviews
-                        </p>
-
-                        <p class="text-xs text-stone-600 line-clamp-1">
-                          Dietary: {{ item.restaurant.dietaryOptions.slice(0, 4).join(' · ') }}
-                        </p>
-
-                        <!-- Daily Menu Snapshot -->
-                        <div class="p-3 rounded-xl bg-[#FAF9F6] border border-stone-200/70 space-y-1.5">
-                          <p class="text-[11px] font-semibold text-stone-500 uppercase tracking-wider">
-                            Today's Top Menu Options
-                          </p>
-                          @for (sd of item.rankedDishes.slice(0, 2); track sd.dish.id) {
-                            <div class="flex items-center justify-between gap-2 text-xs">
-                              <span class="text-stone-800 truncate" [class.line-through]="!sd.dish.availableToday">
-                                {{ sd.dish.name }}
-                              </span>
-                              <span class="font-mono font-semibold text-stone-900 shrink-0 tabular-nums">
-                                {{ store.currency().currencySymbol }}{{ sd.dish.price }}
-                              </span>
-                            </div>
+                          @if (item.restaurant.rating != null) {
+                            <span class="font-stats text-xs font-semibold text-stone-900 shrink-0 tabular-nums">
+                              {{ item.restaurant.rating.toFixed(1) }}★ ({{ item.restaurant.reviewCount }})
+                            </span>
                           }
                         </div>
+
+                        <p class="text-xs text-stone-500 truncate">{{ item.restaurant.address }}</p>
+
+                        <div class="flex flex-wrap items-center gap-2 text-xs text-stone-600 font-stats tabular-nums">
+                          <span>
+                            @if (item.routeDistanceKm != null) {
+                              {{ item.routeDistanceKm }} km route (~{{ item.etaMinutes }} min)
+                            } @else if (item.etaMinutes != null) {
+                              ~{{ item.etaMinutes }} min est.
+                            }
+                          </span>
+                          @if (priceSummary(item.restaurant); as pLabel) {
+                            <span>· {{ pLabel }}</span>
+                          }
+                        </div>
+
+                        <p class="text-xs text-stone-700 leading-relaxed line-clamp-2">
+                          {{ item.recommendationSummary }}
+                        </p>
+
+                        @if (item.restaurant.dietaryOptions.length > 0) {
+                          <div class="flex flex-wrap gap-1 pt-0.5">
+                            @for (opt of item.restaurant.dietaryOptions.slice(0, 3); track opt) {
+                              <span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200/70 text-[11px] font-medium">
+                                {{ opt }}
+                              </span>
+                            }
+                          </div>
+                        }
+
+                        <!-- Verified Menu Snapshot (strictly hidden if no verified menu exists) -->
+                        @if (item.rankedDishes.length > 0) {
+                          <div class="p-3 rounded-xl bg-[#FAF8F5] border border-stone-200/70 space-y-1.5">
+                            <p class="text-[11px] font-semibold text-stone-500 uppercase tracking-wider">
+                              {{ item.restaurant.menuType === 'daily' ? "Today's Top Menu Options" : 'Popular Menu Items' }}
+                            </p>
+                            @for (sd of item.rankedDishes.slice(0, 2); track sd.dish.id) {
+                              <div class="flex items-center justify-between gap-2 text-xs">
+                                <span class="text-stone-800 truncate" [class.line-through]="!sd.dish.availableToday">
+                                  {{ sd.dish.name }}
+                                </span>
+                                <span class="font-stats font-semibold text-stone-900 shrink-0 tabular-nums">
+                                  {{ formatMoney(sd.dish.price, sd.dish.currencyCode || item.restaurant.currencyCode).text }}
+                                </span>
+                              </div>
+                            }
+                          </div>
+                        }
                       </div>
                     </div>
 
@@ -527,7 +592,7 @@ import { RestaurantMapComponent } from './restaurant-map.component';
                         (click)="openRestaurantDetail(item)"
                         class="flex-1 py-2.5 px-3 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold transition-colors"
                       >
-                        Menu &amp; Analytics
+                        Details &amp; Reviews
                       </button>
                       <a
                         [href]="directionsUrl(item)"
@@ -557,7 +622,7 @@ import { RestaurantMapComponent } from './restaurant-map.component';
           }
         </section>
 
-        <!-- Google Maps Proximity View -->
+        <!-- Proximity Map Section -->
         <section id="map-section" class="space-y-4">
           <app-restaurant-map
             [restaurants]="rankedList()"
@@ -566,48 +631,70 @@ import { RestaurantMapComponent } from './restaurant-map.component';
             [locationLabel]="store.locationLabel()"
             [mapsApiKey]="store.mapsApiKey()"
             [mapsConfigured]="store.mapsConfigured()"
+            [defaultCurrencyCode]="store.currency().currencyCode"
             (selectRestaurant)="openRestaurantDetail($event)"
           />
         </section>
 
         <!-- Gemini AI Culinary Concierge -->
-        <section id="concierge-section" class="p-6 sm:p-8 rounded-2xl bg-gradient-to-br from-white via-[#FAF9F6] to-[#F6EEE6] border border-stone-200/90 shadow-sm space-y-6">
+        <section id="concierge-section" class="p-6 sm:p-8 rounded-2xl bg-gradient-to-br from-white via-[#FAF8F5] to-[#F6EEE6] border border-stone-200/90 shadow-sm space-y-5">
           <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div>
-              <p class="text-xs font-semibold text-[#C83228] mb-1">Gemini Culinary Intelligence</p>
-              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-stone-900">
-                Ask the AI Dish Concierge
+              <p class="text-xs font-semibold text-[#C83228] mb-1">
+                Gemini LLM ({{ store.geminiModel() }}) · Grounded in Live Nearby Venues
+              </p>
+              <h2 class="font-display text-2xl sm:text-3xl font-bold text-stone-900">
+                Ask the AI Concierge
               </h2>
               <p class="mt-1 text-sm text-stone-600 max-w-2xl">
-                Describe what you are craving and our LLM inspects live daily menus, prices, dietary tags, and distances near {{ store.locationLabel() }}.
+                Ask natural-language questions about nearby restaurants in {{ store.locationLabel() }} — vegetarian options, budget fits, family dining, comparisons, or matches from your past ratings.
               </p>
             </div>
+            <button
+              type="button"
+              (click)="runGeminiTest()"
+              [disabled]="geminiTestBusy()"
+              class="px-3.5 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-800 whitespace-nowrap disabled:opacity-50"
+            >
+              {{ geminiTestBusy() ? 'Testing Gemini...' : 'Test Gemini Connection' }}
+            </button>
           </div>
 
+          @if (geminiTestStatus(); as testMsg) {
+            <div
+              class="p-3 rounded-xl border text-xs"
+              [class]="testMsg.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-200 text-amber-900'"
+            >
+              {{ testMsg.message }}
+            </div>
+          }
+
           <form (ngSubmit)="askAiConcierge()" class="flex flex-col sm:flex-row gap-3">
+            <label for="conciergeInput" class="sr-only">Ask the AI Concierge</label>
             <input
+              id="conciergeInput"
               type="text"
               name="cravingQuery"
               [(ngModel)]="cravingQuery"
-              placeholder="e.g. High-protein gluten-free lunch closest to me under $18"
+              [placeholder]="conciergePlaceholder()"
               class="flex-1 px-4 py-3 rounded-xl border border-stone-300 bg-white text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#C83228]/20 focus:border-[#C83228]"
             />
             <button
               type="submit"
               [disabled]="aiBusy()"
-              class="px-6 py-3 rounded-xl bg-[#C83228] hover:bg-[#AE271E] text-white text-sm font-semibold shadow-xs transition-all active:scale-[0.98] whitespace-nowrap disabled:opacity-50"
+              class="px-6 py-3 rounded-xl bg-[#C83228] hover:bg-[#AE271E] text-white text-sm font-semibold shadow-xs transition-all whitespace-nowrap disabled:opacity-50"
             >
-              {{ aiBusy() ? 'Analyzing Menus...' : 'Recommend Dishes' }}
+              {{ aiBusy() ? 'Consulting Gemini...' : 'Ask Concierge' }}
             </button>
           </form>
 
           <div class="flex flex-wrap items-center gap-2 text-xs">
-            <span class="text-stone-500">Quick prompts:</span>
-            @for (preset of conciergePresets; track preset) {
+            <span class="text-stone-500">Try asking:</span>
+            @for (preset of conciergePresets(); track preset) {
               <button
                 type="button"
                 (click)="cravingQuery = preset; askAiConcierge()"
-                class="px-3 py-1.5 rounded-lg bg-white border border-stone-200 hover:border-stone-300 text-stone-700 font-medium transition-colors"
+                class="px-3 py-1.5 rounded-lg bg-white border border-stone-200 hover:border-stone-300 text-stone-700 font-medium transition-colors text-left"
               >
                 {{ preset }}
               </button>
@@ -615,55 +702,85 @@ import { RestaurantMapComponent } from './restaurant-map.component';
           </div>
 
           @if (aiError()) {
-            <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-sm">
-              {{ aiError() }}
+            <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-sm flex flex-wrap items-center justify-between gap-3">
+              <span>{{ aiError() }}</span>
+              <button type="button" (click)="askAiConcierge()" class="px-3.5 py-1.5 rounded-lg bg-amber-900 text-white text-xs font-semibold">Retry</button>
             </div>
           }
 
           @if (aiResult(); as rec) {
             <div class="p-5 sm:p-6 rounded-2xl bg-white border border-stone-200/80 space-y-5 animate-panel-in">
-              <div>
-                <h3 class="font-display text-xl font-semibold text-stone-900">{{ rec.headline }}</h3>
-                <p class="mt-1 text-sm text-stone-700 leading-relaxed">{{ rec.summary }}</p>
+              <div class="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 class="font-display text-xl font-bold text-stone-900">{{ rec.headline }}</h3>
+                  <p class="mt-1 text-sm text-stone-700 leading-relaxed">{{ rec.summary }}</p>
+                </div>
+                <span class="text-[11px] text-stone-400 font-stats">
+                  {{ rec.modelUsed }} · {{ formatTimeShort(rec.generatedAt) }}
+                </span>
               </div>
 
               <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                @for (pick of rec.picks; track pick.restaurantId + pick.dishName) {
-                  <div class="p-4 rounded-xl bg-[#FAF9F6] border border-stone-200/80 border-t-2 border-t-[#C83228] flex flex-col justify-between gap-3">
+                @for (pick of rec.picks; track pick.restaurantId + (pick.dishName || '')) {
+                  <div class="p-4 rounded-xl bg-[#FAF8F5] border border-stone-200/80 border-t-2 border-t-[#C83228] flex flex-col justify-between gap-3">
                     <div>
                       <div class="flex items-center justify-between gap-2 text-xs">
                         <span class="font-semibold text-[#C83228] truncate">{{ pick.restaurantName }}</span>
-                        <span class="font-mono font-semibold text-stone-900 tabular-nums">{{ store.currency().currencySymbol }}{{ pick.price }}</span>
+                        @if (pick.priceLabel) {
+                          <span class="font-stats font-semibold text-stone-900 tabular-nums">{{ pick.priceLabel }}</span>
+                        }
                       </div>
-                      <p class="mt-1 text-sm font-semibold text-stone-900">{{ pick.dishName }}</p>
+                      @if (pick.dishName) {
+                        <p class="mt-1 text-sm font-semibold text-stone-900">{{ pick.dishName }}</p>
+                      }
                       <p class="mt-1 text-xs text-stone-500">{{ pick.dietaryFit }}</p>
-                      <p class="mt-2 text-xs text-stone-600 leading-relaxed">{{ pick.reason }}</p>
+                      <p class="mt-2 text-xs text-stone-700 leading-relaxed">{{ pick.reason }}</p>
+                      @if (!pick.verifiedMenuBacked) {
+                        <p class="mt-2 text-[11px] text-stone-400">Matched from venue profile &amp; reviews (no verified menu on file).</p>
+                      }
                     </div>
                     <button
                       type="button"
                       (click)="openById(pick.restaurantId)"
                       class="text-left text-xs font-semibold text-stone-900 hover:text-[#C83228] transition-colors"
                     >
-                      Inspect Restaurant &amp; Menu →
+                      Open Restaurant Details →
                     </button>
                   </div>
                 }
               </div>
 
+              @if (rec.comparisons && rec.comparisons.length > 0) {
+                <div class="p-4 rounded-xl bg-stone-50 border border-stone-200/80 space-y-1.5">
+                  <p class="text-xs font-semibold text-stone-900">Comparison Notes</p>
+                  <ul class="list-disc pl-4 space-y-1 text-xs text-stone-700">
+                    @for (cmp of rec.comparisons; track cmp) {
+                      <li>{{ cmp }}</li>
+                    }
+                  </ul>
+                </div>
+              }
+
+              @if (rec.limitations) {
+                <p class="text-xs text-amber-900 bg-amber-50 border border-amber-200/80 rounded-lg p-3">
+                  <span class="font-semibold">Data limitations:</span> {{ rec.limitations }}
+                </p>
+              }
+
               <p class="text-xs text-stone-600 border-t border-stone-200/80 pt-3">
-                <span class="font-semibold text-stone-900">Chef tip:</span> {{ rec.diningTip }}
+                <span class="font-semibold text-stone-900">Dining tip:</span> {{ rec.diningTip }}
               </p>
             </div>
           }
         </section>
 
-        <!-- Cloud Analytics & 10,000+ Review Corpus -->
+        <!-- Area Analytics & Community Reviews -->
         <section id="analytics-section" class="space-y-6">
           <div class="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p class="text-xs font-medium text-stone-500 mb-1">Google Cloud Firestore &amp; Model Telemetry</p>
-              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-stone-900">
-                Restaurant Analytics &amp; Training Corpus
+              <p class="text-xs font-medium text-stone-500 mb-1">Area Data &amp; Cloud Firestore</p>
+              <h2 class="font-display text-2xl sm:text-3xl font-bold text-stone-900">
+                Discovery Summary &amp; Community Feedback
               </h2>
             </div>
             <button
@@ -676,37 +793,34 @@ import { RestaurantMapComponent } from './restaurant-map.component';
             </button>
           </div>
 
-          <!-- KPI Summary Strip -->
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div class="p-5 rounded-2xl bg-white border border-stone-200/80 border-t-2 border-t-stone-900 shadow-xs">
-              <p class="text-xs text-stone-500">Migrated Restaurants</p>
-              <p class="mt-1 font-display text-3xl font-semibold text-stone-900 tabular-nums">
+              <p class="text-xs text-stone-500">Discovered Restaurants</p>
+              <p class="mt-1 font-stats text-3xl font-bold text-stone-900 tabular-nums">
                 {{ store.restaurants().length }}
               </p>
-              <p class="mt-1 text-xs text-stone-600">Across 4 culinary hubs</p>
+              <p class="mt-1 text-xs text-stone-600">Source: {{ providerDisplayName() }}</p>
             </div>
             <div class="p-5 rounded-2xl bg-white border border-stone-200/80 border-t-2 border-t-[#C83228] shadow-xs">
-              <p class="text-xs text-stone-500">Training &amp; Live Reviews</p>
-              <p class="mt-1 font-display text-3xl font-semibold text-[#C83228] tabular-nums">
-                {{ store.totalMigratedReviews().toLocaleString() }}
+              <p class="text-xs text-stone-500">Community Reviews</p>
+              <p class="mt-1 font-stats text-3xl font-bold text-[#C83228] tabular-nums">
+                {{ store.totalCommunityReviews() }}
               </p>
-              <p class="mt-1 text-xs text-stone-600">10 archived SQL batches + live</p>
+              <p class="mt-1 text-xs text-stone-600">Saved in Cloud Firestore</p>
             </div>
             <div class="p-5 rounded-2xl bg-white border border-stone-200/80 border-t-2 border-t-emerald-700 shadow-xs">
-              <p class="text-xs text-stone-500">Your Feedback Retrains</p>
-              <p class="mt-1 font-display text-3xl font-semibold text-stone-900 tabular-nums">
+              <p class="text-xs text-stone-500">Your Feedback Updates</p>
+              <p class="mt-1 font-stats text-3xl font-bold text-stone-900 tabular-nums">
                 {{ store.userProfile()?.feedbackCount ?? 0 }}
               </p>
-              <p class="mt-1 text-xs text-stone-600">Real-time weight updates</p>
+              <p class="mt-1 text-xs text-stone-600">Preference weight updates</p>
             </div>
             <div class="p-5 rounded-2xl bg-white border border-stone-200/80 border-t-2 border-t-amber-600 shadow-xs">
-              <p class="text-xs text-stone-500">Active Discovery Anchor</p>
-              <p class="mt-1 font-display text-xl font-semibold text-stone-900 truncate">
-                {{ store.locationLabel() }}
+              <p class="text-xs text-stone-500">Active Currency</p>
+              <p class="mt-1 font-stats text-2xl font-bold text-stone-900">
+                {{ store.currency().currencyCode }} ({{ store.currency().currencySymbol.trim() }})
               </p>
-              <p class="mt-1 text-xs text-stone-600 font-mono tabular-nums">
-                {{ store.userLat().toFixed(3) }}, {{ store.userLng().toFixed(3) }}
-              </p>
+              <p class="mt-1 text-xs text-stone-600 truncate">{{ store.currency().countryName }}</p>
             </div>
           </div>
 
@@ -716,77 +830,53 @@ import { RestaurantMapComponent } from './restaurant-map.component';
             [feedbackCount]="store.userProfile()?.feedbackCount ?? 0"
           />
 
-          <!-- Recent Live Feedback & Migrated SQL Batches -->
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div class="p-6 rounded-2xl bg-white border border-stone-200/80 space-y-4">
-              <div class="flex items-center justify-between">
-                <h3 class="font-display text-lg font-semibold text-stone-900">
-                  Migrated SQL Review Batches
-                </h3>
-                <span class="font-mono text-xs text-stone-500 tabular-nums">
-                  {{ store.reviewBatches().length }} batches
-                </span>
-              </div>
+          <div class="p-6 rounded-2xl bg-white border border-stone-200/80 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="font-display text-lg font-bold text-stone-900">
+                Recent Community Reviews (Cloud Firestore)
+              </h3>
+              <span class="font-stats text-xs text-stone-500 tabular-nums">
+                {{ store.liveReviews().length }} published
+              </span>
+            </div>
+            @if (store.liveReviews().length === 0) {
+              <p class="text-sm text-stone-600 py-3">
+                No Foodie community reviews yet. Open any restaurant and submit a review in Customer Reviews to share your experience.
+              </p>
+            } @else {
               <div class="divide-y divide-stone-200/70 max-h-72 overflow-y-auto pr-1">
-                @for (batch of store.reviewBatches(); track batch.id) {
-                  <div class="py-3 flex items-center justify-between gap-4 text-xs">
-                    <div>
-                      <p class="font-semibold text-stone-900">
-                        Batch #{{ batch.batchIndex }} · {{ batch.reviewCount.toLocaleString() }} reviews
-                      </p>
-                      <p class="text-stone-500 mt-0.5 line-clamp-1">
-                        {{ batch.sampleReviews[0]?.restaurantName }} — "{{ batch.sampleReviews[0]?.comment }}"
-                      </p>
+                @for (rev of store.liveReviews(); track rev.id) {
+                  <div class="py-3 space-y-1 text-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="font-semibold text-stone-900">{{ rev.restaurantName }}</span>
+                      <span class="font-stats font-semibold text-[#C83228] tabular-nums">
+                        {{ rev.rating }}★ · {{ matchChoiceLabel(rev.matchSentiment) }}
+                      </span>
                     </div>
-                    <span class="font-mono font-semibold text-stone-900 shrink-0 tabular-nums">
-                      {{ batch.avgRating.toFixed(2) }}★
-                    </span>
+                    <p class="text-stone-800 font-medium">
+                      {{ rev.dishName }}
+                      @if (rev.isUserSubmittedDish) {
+                        <span class="ml-1.5 px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 text-[10px] font-normal">User-submitted dish</span>
+                      }
+                    </p>
+                    @if (rev.comment) {
+                      <p class="text-stone-600">{{ rev.comment }}</p>
+                    }
+                    <p class="text-stone-400">by {{ rev.authorName }} · {{ rev.dietaryMatch }}</p>
                   </div>
                 }
               </div>
-            </div>
-
-            <div class="p-6 rounded-2xl bg-white border border-stone-200/80 space-y-4">
-              <div class="flex items-center justify-between">
-                <h3 class="font-display text-lg font-semibold text-stone-900">
-                  Live Community Feedback Stream
-                </h3>
-                <span class="font-mono text-xs text-stone-500 tabular-nums">
-                  {{ store.liveReviews().length }} recent
-                </span>
-              </div>
-              @if (store.liveReviews().length === 0) {
-                <p class="text-sm text-stone-600 py-4">
-                  Open any Restaurant and submit a dish rating to add live training feedback and see your recommendation weights adapt immediately.
-                </p>
-              } @else {
-                <div class="divide-y divide-stone-200/70 max-h-72 overflow-y-auto pr-1">
-                  @for (rev of store.liveReviews(); track rev.id) {
-                    <div class="py-3 space-y-1 text-xs">
-                      <div class="flex items-center justify-between gap-2">
-                        <span class="font-semibold text-stone-900">{{ rev.restaurantName }}</span>
-                        <span class="font-mono font-semibold text-[#C83228] tabular-nums">
-                          {{ rev.rating }}★ · {{ rev.helpfulVote === 'up' ? 'Helpful' : 'Needs tweak' }}
-                        </span>
-                      </div>
-                      <p class="text-stone-700 font-medium">{{ rev.dishName }}</p>
-                      <p class="text-stone-600">{{ rev.comment }}</p>
-                      <p class="text-stone-400">by {{ rev.authorName }} · {{ rev.dietaryMatch }}</p>
-                    </div>
-                  }
-                </div>
-              }
-            </div>
+            }
           </div>
         </section>
 
-        <!-- Personal Taste & Model Training Preferences -->
+        <!-- Personal Taste Preferences -->
         <section id="preferences-section" class="p-6 sm:p-8 rounded-2xl bg-white border border-stone-200/80 space-y-6">
           <div class="flex flex-wrap items-center justify-between gap-4">
             <div>
               <p class="text-xs font-medium text-stone-500 mb-1">Personalization Profile</p>
-              <h2 class="font-display text-2xl sm:text-3xl font-semibold text-stone-900">
-                Train Your Dining Preferences
+              <h2 class="font-display text-2xl sm:text-3xl font-bold text-stone-900">
+                Your Dining Preferences
               </h2>
             </div>
             @if (prefsSavedMessage()) {
@@ -805,7 +895,7 @@ import { RestaurantMapComponent } from './restaurant-map.component';
                     class="px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors"
                     [class]="prefCuisines().includes(cuisine)
                       ? 'border-[#C83228] bg-[#C83228] text-white'
-                      : 'border-stone-200 bg-[#FAF9F6] text-stone-700 hover:border-stone-300'"
+                      : 'border-stone-200 bg-[#FAF8F5] text-stone-700 hover:border-stone-300'"
                   >
                     {{ cuisine }}
                   </button>
@@ -823,7 +913,7 @@ import { RestaurantMapComponent } from './restaurant-map.component';
                     class="px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors"
                     [class]="prefDietary().includes(tag)
                       ? 'border-stone-900 bg-stone-900 text-white'
-                      : 'border-stone-200 bg-[#FAF9F6] text-stone-700 hover:border-stone-300'"
+                      : 'border-stone-200 bg-[#FAF8F5] text-stone-700 hover:border-stone-300'"
                   >
                     {{ tag }}
                   </button>
@@ -834,17 +924,19 @@ import { RestaurantMapComponent } from './restaurant-map.component';
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
             <div>
-              <label for="budgetTierSelect" class="block text-xs font-semibold text-stone-700 mb-2">Target Meal Budget</label>
+              <label for="budgetTierSelect" class="block text-xs font-semibold text-stone-700 mb-2">
+                Target Meal Budget ({{ store.currency().currencyCode }})
+              </label>
               <select
                 id="budgetTierSelect"
                 [ngModel]="prefBudget()"
                 (ngModelChange)="prefBudget.set($event)"
-                class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-[#FAF9F6] text-sm text-stone-900"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-[#FAF8F5] text-sm text-stone-900"
               >
-                <option value="$">$ — Everyday Value (under $14)</option>
-                <option value="$$">$$ — Casual Dining ($14–$19)</option>
-                <option value="$$$">$$$ — Elevated Bistro ($20–$26)</option>
-                <option value="$$$$">$$$$ — Chef Tasting ($27+)</option>
+                <option value="$">{{ store.currency().budgetLabels['$'] }}</option>
+                <option value="$$">{{ store.currency().budgetLabels['$$'] }}</option>
+                <option value="$$$">{{ store.currency().budgetLabels['$$$'] }}</option>
+                <option value="$$$$">{{ store.currency().budgetLabels['$$$$'] }}</option>
               </select>
             </div>
             <div>
@@ -853,7 +945,7 @@ import { RestaurantMapComponent } from './restaurant-map.component';
                 id="spiceToleranceSelect"
                 [ngModel]="prefSpice()"
                 (ngModelChange)="prefSpice.set($event)"
-                class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-[#FAF9F6] text-sm text-stone-900"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-[#FAF8F5] text-sm text-stone-900"
               >
                 <option value="mild">Mild &amp; Aromatic</option>
                 <option value="medium">Balanced Medium Heat</option>
@@ -875,299 +967,684 @@ import { RestaurantMapComponent } from './restaurant-map.component';
         </section>
       </main>
 
-      <!-- Restaurant Detail, Analytics, Live Daily Menu Sync & Feedback Modal -->
+      <!-- Organized Tabbed Restaurant Details Panel -->
       @if (selectedRestaurant(); as detail) {
         <div
-          class="fixed inset-0 z-50 bg-stone-950/50 backdrop-blur-sm flex items-start justify-center p-4 sm:p-6 overflow-y-auto"
+          class="fixed inset-0 z-50 bg-stone-950/55 backdrop-blur-sm flex items-start justify-center p-3 sm:p-6 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          [attr.aria-label]="detail.restaurant.name"
           (click)="closeDetail()"
         >
           <div
-            class="max-w-4xl w-full my-auto rounded-2xl bg-white border border-stone-200 shadow-xl overflow-hidden animate-panel-in"
+            class="max-w-5xl w-full my-auto rounded-2xl bg-white border border-stone-200 shadow-2xl overflow-hidden animate-panel-in"
             (click)="$event.stopPropagation()"
           >
-            <!-- Modal Header -->
-            <div class="p-6 border-b border-stone-200/80 flex flex-wrap items-start justify-between gap-4 bg-[#FAF9F6]">
-              <div>
-                <p class="text-xs font-medium text-[#C83228]">
-                  #{{ detail.rank }} Nearby Match · {{ detail.restaurant.cuisine }} · {{ detail.distanceKm.toFixed(1) }} km ({{ detail.etaMinutes }} min)
-                </p>
-                <h2 class="font-display text-2xl sm:text-3xl font-semibold text-stone-900 mt-0.5">
-                  {{ detail.restaurant.name }}
-                </h2>
-                <p class="text-xs sm:text-sm text-stone-600 mt-1">
-                  {{ detail.restaurant.address }} · {{ detail.restaurant.rating.toFixed(2) }}★ ({{ detail.restaurant.reviewCount }} reviews)
-                </p>
+            <!-- Top Summary Header with Authentic Photo -->
+            <div class="grid grid-cols-1 md:grid-cols-12 border-b border-stone-200 bg-[#FAF8F5]">
+              <div class="md:col-span-4 relative min-h-[180px] bg-stone-100 flex items-center justify-center overflow-hidden">
+                @if (primaryPhoto(detail.restaurant); as photo) {
+                  <img
+                    [src]="photo.url"
+                    [alt]="detail.restaurant.name"
+                    (error)="markPhotoBroken(photo.url)"
+                    class="w-full h-full object-cover"
+                  />
+                  @if (photo.attributions.length > 0) {
+                    <span class="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-stone-950/70 text-[10px] text-white">
+                      Photo: {{ photo.attributions[0].displayName }}
+                    </span>
+                  }
+                } @else {
+                  <div class="p-4 text-center text-stone-500">
+                    <p class="text-xs font-medium">Restaurant photo unavailable</p>
+                  </div>
+                }
               </div>
-              <div class="flex items-center gap-2">
-                <a
-                  [href]="directionsUrl(detail)"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="px-4 py-2 rounded-xl bg-[#C83228] hover:bg-[#AE271E] text-white text-xs font-semibold no-underline transition-colors"
-                >
-                  Navigate via Google Maps
-                </a>
-                <button
-                  type="button"
-                  (click)="closeDetail()"
-                  class="px-3 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-stone-700 text-xs font-semibold"
-                >
-                  Close
-                </button>
+
+              <div class="md:col-span-8 p-5 sm:p-6 flex flex-col justify-between gap-4">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                  <div class="space-y-1">
+                    <div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#C83228]">
+                      <span>#{{ detail.rank }} · {{ detail.restaurant.cuisine }}</span>
+                      @if (detail.restaurant.openNow !== null && detail.restaurant.openNow !== undefined) {
+                        <span
+                          class="px-2 py-0.5 rounded-md text-[11px]"
+                          [class]="detail.restaurant.openNow ? 'bg-emerald-100 text-emerald-800' : 'bg-stone-200 text-stone-700'"
+                        >
+                          {{ detail.restaurant.openNow ? 'Open Now' : 'Closed' }}
+                        </span>
+                      }
+                    </div>
+                    <h2 class="font-display text-2xl sm:text-3xl font-bold text-stone-900">
+                      {{ detail.restaurant.name }}
+                    </h2>
+                    <p class="text-xs sm:text-sm text-stone-600">{{ detail.restaurant.address }}</p>
+                  </div>
+
+                  <button
+                    type="button"
+                    (click)="closeDetail()"
+                    aria-label="Close restaurant details"
+                    class="px-3 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-stone-700 text-xs font-semibold"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div class="flex flex-wrap items-center gap-3 text-xs text-stone-700 font-stats tabular-nums">
+                    @if (detail.restaurant.rating != null) {
+                      <span class="font-semibold text-stone-900">
+                        {{ detail.restaurant.rating.toFixed(2) }}★ ({{ detail.restaurant.reviewCount.toLocaleString() }} reviews)
+                      </span>
+                    } @else {
+                      <span class="text-stone-500">No verified rating yet</span>
+                    }
+                    <span>· {{ formatDist(detail.distanceKm) }} straight-line</span>
+                    @if (detail.routeDistanceKm != null) {
+                      <span>· {{ detail.routeDistanceKm }} km route (~{{ detail.etaMinutes }} min)</span>
+                    }
+                    @if (priceSummary(detail.restaurant); as pInfo) {
+                      <span>· {{ pInfo }}</span>
+                    }
+                  </div>
+
+                  <a
+                    [href]="directionsUrl(detail)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="px-4 py-2 rounded-xl bg-[#C83228] hover:bg-[#AE271E] text-white text-xs font-semibold no-underline transition-colors"
+                  >
+                    Navigate in Google Maps
+                  </a>
+                </div>
               </div>
             </div>
 
-            <div class="p-6 space-y-8 max-h-[78vh] overflow-y-auto">
-              <!-- Per-Restaurant Data Visualization -->
-              <app-restaurant-radar-chart
-                [scores]="detail.restaurant.dimensionScores"
-                [weeklyTrend]="detail.restaurant.weeklyTrend"
-              />
+            <!-- Organized Tab Navigation -->
+            <div class="border-b border-stone-200 bg-white px-4 sm:px-6 flex items-center gap-1 overflow-x-auto" role="tablist">
+              @for (tab of visibleTabs(detail); track tab.id) {
+                <button
+                  type="button"
+                  role="tab"
+                  [attr.aria-selected]="activeTab() === tab.id"
+                  (click)="selectDetailTab(tab.id, detail)"
+                  class="px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap"
+                  [class]="activeTab() === tab.id
+                    ? 'border-[#C83228] text-[#C83228]'
+                    : 'border-transparent text-stone-600 hover:text-stone-900'"
+                >
+                  {{ tab.label }}
+                </button>
+              }
+            </div>
 
-              <!-- Per-Restaurant Gemini LLM Analysis -->
-              <div class="p-5 rounded-2xl bg-[#FAF9F6] border border-stone-200/80 space-y-3">
-                <div class="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p class="text-xs font-medium text-[#C83228]">LLM Intelligence</p>
-                    <h3 class="font-display text-lg font-semibold text-stone-900">
-                      AI Restaurant &amp; Menu Analysis
-                    </h3>
+            <!-- Tab Content Body -->
+            <div class="p-5 sm:p-6 max-h-[65vh] overflow-y-auto space-y-6">
+              <!-- TAB 1: OVERVIEW -->
+              @if (activeTab() === 'overview') {
+                <div class="space-y-5">
+                  <div class="p-4 rounded-xl bg-[#FAF8F5] border border-stone-200/80 space-y-1.5">
+                    <p class="text-xs font-semibold text-stone-500">Why Recommended</p>
+                    <p class="text-sm font-medium text-stone-900">{{ detail.recommendationSummary }}</p>
                   </div>
-                  <button
-                    type="button"
-                    (click)="runRestaurantAnalysis(detail)"
-                    [disabled]="analysisBusy()"
-                    class="px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold transition-colors disabled:opacity-50"
-                  >
-                    {{ analysisBusy() ? 'Analyzing...' : 'Generate AI Analysis' }}
-                  </button>
-                </div>
 
-                @if (analysisError()) {
-                  <p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
-                    {{ analysisError() }}
-                  </p>
-                }
+                  @if (detail.restaurant.editorialSummary) {
+                    <p class="text-sm text-stone-700 leading-relaxed">{{ detail.restaurant.editorialSummary }}</p>
+                  }
 
-                @if (restaurantAnalysis(); as aiInfo) {
-                  <div class="space-y-2.5 text-xs sm:text-sm text-stone-700 pt-2">
-                    <p>{{ aiInfo.executiveSummary }}</p>
-                    <p><span class="font-semibold text-stone-900">Standout dish:</span> {{ aiInfo.standoutDish }}</p>
-                    <p><span class="font-semibold text-stone-900">Dietary check:</span> {{ aiInfo.dietaryAssessment }}</p>
-                    <p><span class="font-semibold text-stone-900">Value verdict:</span> {{ aiInfo.valueVerdict }}</p>
-                    <p class="text-xs text-stone-500">
-                      Key sentiment drivers: {{ aiInfo.sentimentDrivers.join(' · ') }}
-                    </p>
-                  </div>
-                }
-              </div>
-
-              <!-- Current Daily Menu & Live Real-Time Sync Editor -->
-              <div class="space-y-4">
-                <div class="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 class="font-display text-xl font-semibold text-stone-900">
-                      Today's Live Daily Menu
-                    </h3>
-                    <p class="text-xs text-stone-500">
-                      Real-time prices, nutrition, and dietary metadata synced with Cloud Firestore
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    (click)="toggleMenuEditor(detail)"
-                    class="px-3.5 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-800"
-                  >
-                    {{ menuEditorOpen() ? 'Cancel Menu Edit' : 'Update Daily Menu (Live Sync)' }}
-                  </button>
-                </div>
-
-                @if (menuSyncStatus()) {
-                  <p class="text-xs font-semibold text-emerald-700">{{ menuSyncStatus() }}</p>
-                }
-
-                @if (menuEditorOpen()) {
-                  <div class="p-4 rounded-2xl bg-[#FAF9F6] border border-stone-200 space-y-4">
-                    <div class="space-y-2.5">
-                      @for (dish of editableMenu(); track dish.id; let idx = $index) {
-                        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-white p-3 rounded-xl border border-stone-200/80">
-                          <span class="sm:col-span-6 text-xs font-semibold text-stone-900">{{ dish.name }}</span>
-                          <div class="sm:col-span-3 flex items-center gap-1.5">
-                            <span class="text-xs text-stone-500">$</span>
-                            <input
-                              type="number"
-                              min="1"
-                              max="250"
-                              [ngModel]="dish.price"
-                              (ngModelChange)="updateEditableDishPrice(idx, $event)"
-                              class="w-20 px-2 py-1 rounded-lg border border-stone-300 text-xs font-mono"
-                            />
-                          </div>
-                          <label class="sm:col-span-3 flex items-center gap-2 text-xs text-stone-700 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              [ngModel]="dish.availableToday"
-                              (ngModelChange)="updateEditableDishAvail(idx, $event)"
-                            />
-                            <span>Available today</span>
-                          </label>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div class="p-4 rounded-xl border border-stone-200/80 space-y-2 text-xs">
+                      <h3 class="font-display text-sm font-bold text-stone-900">Venue Details</h3>
+                      <p><span class="text-stone-500">Address:</span> {{ detail.restaurant.address }}</p>
+                      <p>
+                        <span class="text-stone-500">Distance:</span>
+                        {{ formatDist(detail.distanceKm) }} straight-line
+                        @if (detail.routeDistanceKm != null) {
+                          <span> ({{ detail.routeDistanceKm }} km / ~{{ detail.etaMinutes }} min route)</span>
+                        }
+                      </p>
+                      @if (detail.restaurant.phoneNumber) {
+                        <p><span class="text-stone-500">Phone:</span> {{ detail.restaurant.phoneNumber }}</p>
+                      }
+                      @if (detail.restaurant.websiteUri) {
+                        <p>
+                          <span class="text-stone-500">Website:</span>
+                          <a [href]="detail.restaurant.websiteUri" target="_blank" rel="noopener noreferrer" class="text-[#C83228] underline ml-1">Visit official website</a>
+                        </p>
+                      }
+                      @if (detail.restaurant.dietaryOptions.length > 0) {
+                        <p><span class="text-stone-500">Dietary options:</span> {{ detail.restaurant.dietaryOptions.join(', ') }}</p>
+                      }
+                      @if (venueFeatures(detail.restaurant).length > 0) {
+                        <div class="flex flex-wrap gap-1.5 pt-1">
+                          @for (feat of venueFeatures(detail.restaurant); track feat) {
+                            <span class="px-2 py-0.5 rounded bg-stone-100 text-stone-700">{{ feat }}</span>
+                          }
                         </div>
                       }
                     </div>
 
-                    <!-- Quick Add Chef Daily Special -->
-                    <div class="pt-3 border-t border-stone-200/80 grid grid-cols-1 sm:grid-cols-12 gap-2">
-                      <input
-                        type="text"
-                        [(ngModel)]="newDishName"
-                        placeholder="New daily special dish name..."
-                        class="sm:col-span-6 px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs"
-                      />
-                      <input
-                        type="number"
-                        min="1"
-                        max="250"
-                        [(ngModel)]="newDishPrice"
-                        placeholder="Price ($)"
-                        class="sm:col-span-3 px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs font-mono"
-                      />
+                    <div class="p-4 rounded-xl border border-stone-200/80 space-y-2 text-xs">
+                      <h3 class="font-display text-sm font-bold text-stone-900">Opening &amp; Closing Hours</h3>
+                      @if (detail.restaurant.openingHours && detail.restaurant.openingHours.length > 0) {
+                        <ul class="space-y-1 text-stone-700">
+                          @for (hr of detail.restaurant.openingHours; track hr) {
+                            <li>{{ hr }}</li>
+                          }
+                        </ul>
+                      } @else {
+                        <p class="text-stone-500">Opening hours not provided by the data source.</p>
+                      }
+                    </div>
+                  </div>
+
+                  @if (validPhotos(detail.restaurant).length > 1) {
+                    <div class="space-y-2">
+                      <h3 class="font-display text-sm font-bold text-stone-900">Authentic Restaurant Photos</h3>
+                      <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        @for (ph of validPhotos(detail.restaurant); track ph.url) {
+                          <div class="relative h-28 rounded-xl overflow-hidden bg-stone-100 border border-stone-200/80">
+                            <img [src]="ph.url" [alt]="detail.restaurant.name" loading="lazy" (error)="markPhotoBroken(ph.url)" class="w-full h-full object-cover" />
+                          </div>
+                        }
+                      </div>
+                    </div>
+                  }
+                </div>
+              }
+
+              <!-- TAB 2: MENU (Only when verified menu exists or user is owner/admin) -->
+              @if (activeTab() === 'menu') {
+                <div class="space-y-4">
+                  <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 class="font-display text-xl font-bold text-stone-900">
+                        {{ detail.restaurant.menuType === 'daily' ? "Today's Live Daily Menu" : 'Restaurant Menu' }}
+                      </h3>
+                      <p class="text-xs text-stone-500">
+                        @if (detail.restaurant.dailyMenu.length > 0) {
+                          Verified menu stored in Cloud Firestore ({{ detail.restaurant.menuSource || 'owner' }})
+                        } @else {
+                          Verified menu data is not yet available from an authorized owner or provider.
+                        }
+                      </p>
+                    </div>
+
+                    @if (store.canEditRestaurantMenu(detail.restaurant)) {
                       <button
                         type="button"
-                        (click)="addNewSpecialDish()"
-                        class="sm:col-span-3 py-2 px-3 rounded-lg bg-stone-200 hover:bg-stone-300 text-stone-900 text-xs font-semibold"
+                        (click)="toggleMenuEditor(detail)"
+                        class="px-3.5 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-800"
                       >
-                        + Add Special
+                        {{ menuEditorOpen() ? 'Cancel Edit' : 'Update Official Menu' }}
                       </button>
+                    } @else {
+                      <span class="text-[11px] text-stone-500">Official menu editing restricted to verified owners &amp; admins.</span>
+                    }
+                  </div>
+
+                  @if (menuSyncStatus()) {
+                    <p class="text-xs font-semibold text-emerald-700">{{ menuSyncStatus() }}</p>
+                  }
+
+                  @if (menuEditorOpen() && store.canEditRestaurantMenu(detail.restaurant)) {
+                    <div class="p-4 rounded-2xl bg-[#FAF8F5] border border-stone-200 space-y-4">
+                      <div class="flex items-center gap-3">
+                        <label for="menuTypeSelect" class="text-xs font-semibold text-stone-700">Menu Type</label>
+                        <select id="menuTypeSelect" [(ngModel)]="editableMenuType" class="px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-xs">
+                          <option value="regular">Regular Restaurant Menu</option>
+                          <option value="daily">Today's Live Daily Menu</option>
+                        </select>
+                      </div>
+
+                      <div class="space-y-2.5">
+                        @for (dish of editableMenu(); track dish.id; let idx = $index) {
+                          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-white p-3 rounded-xl border border-stone-200/80">
+                            <span class="sm:col-span-6 text-xs font-semibold text-stone-900">{{ dish.name }}</span>
+                            <div class="sm:col-span-3 flex items-center gap-1.5">
+                              <span class="text-xs text-stone-500">{{ store.currency().currencySymbol }}</span>
+                              <input
+                                type="number"
+                                min="1"
+                                max="100000"
+                                [ngModel]="dish.price"
+                                (ngModelChange)="updateEditableDishPrice(idx, $event)"
+                                class="w-24 px-2 py-1 rounded-lg border border-stone-300 text-xs font-stats"
+                              />
+                            </div>
+                            <label class="sm:col-span-3 flex items-center gap-2 text-xs text-stone-700 cursor-pointer">
+                              <input type="checkbox" [ngModel]="dish.availableToday" (ngModelChange)="updateEditableDishAvail(idx, $event)" />
+                              <span>Available</span>
+                            </label>
+                          </div>
+                        }
+                      </div>
+
+                      <div class="pt-3 border-t border-stone-200/80 grid grid-cols-1 sm:grid-cols-12 gap-2">
+                        <input
+                          type="text"
+                          [(ngModel)]="newDishName"
+                          placeholder="Dish name..."
+                          class="sm:col-span-5 px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs"
+                        />
+                        <input
+                          type="number"
+                          min="1"
+                          max="100000"
+                          [(ngModel)]="newDishPrice"
+                          [placeholder]="'Price (' + store.currency().currencyCode + ')'"
+                          class="sm:col-span-3 px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs font-stats"
+                        />
+                        <select [(ngModel)]="newDishClass" class="sm:col-span-2 px-2 py-2 rounded-lg border border-stone-300 bg-white text-xs">
+                          <option value="vegetarian">Veg</option>
+                          <option value="vegan">Vegan</option>
+                          <option value="non-vegetarian">Non-Veg</option>
+                        </select>
+                        <button
+                          type="button"
+                          (click)="addNewSpecialDish(detail)"
+                          class="sm:col-span-2 py-2 px-3 rounded-lg bg-stone-200 hover:bg-stone-300 text-stone-900 text-xs font-semibold"
+                        >
+                          + Add
+                        </button>
+                      </div>
+
+                      <div class="flex justify-end">
+                        <button
+                          type="button"
+                          (click)="saveMenuSync(detail)"
+                          [disabled]="menuSyncBusy()"
+                          class="px-5 py-2 rounded-xl bg-[#C83228] hover:bg-[#AE271E] text-white text-xs font-semibold disabled:opacity-50"
+                        >
+                          {{ menuSyncBusy() ? 'Saving...' : 'Publish Official Menu' }}
+                        </button>
+                      </div>
+                    </div>
+                  } @else if (detail.rankedDishes.length > 0) {
+                    <div class="divide-y divide-stone-200/80 border border-stone-200/80 rounded-2xl overflow-hidden">
+                      @for (sd of detail.rankedDishes; track sd.dish.id) {
+                        <div class="p-4 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div class="space-y-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                              <span class="text-sm font-semibold text-stone-900" [class.line-through]="!sd.dish.availableToday">
+                                {{ sd.dish.name }}
+                              </span>
+                              @if (sd.dish.dietaryClassification && sd.dish.dietaryClassification !== 'unknown') {
+                                <span class="px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 text-[10px] font-medium uppercase">
+                                  {{ sd.dish.dietaryClassification }}
+                                </span>
+                              }
+                              @if (!sd.dish.availableToday) {
+                                <span class="text-xs text-stone-400">(Currently unavailable)</span>
+                              }
+                            </div>
+                            @if (sd.dish.description) {
+                              <p class="text-xs text-stone-600">{{ sd.dish.description }}</p>
+                            }
+                            @if (sd.dish.dietaryTags.length > 0 || sd.dish.calories != null) {
+                              <p class="text-xs text-stone-500 font-stats tabular-nums">
+                                @if (sd.dish.calories != null) {
+                                  <span>{{ sd.dish.calories }} kcal · </span>
+                                }
+                                @if (sd.dish.proteinGrams != null) {
+                                  <span>{{ sd.dish.proteinGrams }}g protein · </span>
+                                }
+                                {{ sd.dish.dietaryTags.join(', ') }}
+                              </p>
+                            }
+                          </div>
+                          <div class="text-right shrink-0">
+                            <span class="font-stats text-base font-semibold text-stone-900 tabular-nums">
+                              {{ formatMoney(sd.dish.price, sd.dish.currencyCode || detail.restaurant.currencyCode).text }}
+                            </span>
+                            @if (formatMoney(sd.dish.price, sd.dish.currencyCode || detail.restaurant.currencyCode).convertedNote; as cNote) {
+                              <p class="text-[10px] text-stone-400">{{ cNote }}</p>
+                            }
+                          </div>
+                        </div>
+                      }
+                    </div>
+                  } @else {
+                    <div class="p-6 rounded-2xl bg-[#FAF8F5] border border-dashed border-stone-300 text-center text-sm text-stone-600">
+                      Official menu unavailable for this restaurant. Customers can still rate specific dishes they tried in the Customer Reviews tab.
+                    </div>
+                  }
+                </div>
+              }
+
+              <!-- TAB 3: CUSTOMER REVIEWS & RATE YOUR FOOD EXPERIENCE -->
+              @if (activeTab() === 'reviews') {
+                <div class="space-y-6">
+                  <!-- Rate Your Food Experience -->
+                  <form (ngSubmit)="submitRestaurantFeedback(detail)" class="p-5 rounded-2xl bg-[#FAF8F5] border border-stone-200/80 space-y-4">
+                    <div>
+                      <h3 class="font-display text-lg font-bold text-stone-900">
+                        Rate Your Food Experience
+                      </h3>
+                      <p class="text-xs text-stone-600">
+                        Your review is stored in Cloud Firestore and updates your personal ranking preferences.
+                        @if (detail.restaurant.dailyMenu.length === 0) {
+                          <span> Dishes entered here are marked as customer-submitted and do not become official restaurant menu items.</span>
+                        }
+                      </p>
+                    </div>
+
+                    @if (feedbackStatus()) {
+                      <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">{{ feedbackStatus() }}</div>
+                    }
+                    @if (feedbackError()) {
+                      <div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs font-semibold">{{ feedbackError() }}</div>
+                    }
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label for="fbDishSelect" class="block text-xs font-semibold text-stone-700 mb-1">Dish</label>
+                        <select
+                          id="fbDishSelect"
+                          name="fbDishSelection"
+                          [(ngModel)]="fbDishSelection"
+                          class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs text-stone-900"
+                        >
+                          @for (sd of detail.rankedDishes; track sd.dish.id) {
+                            <option [value]="sd.dish.name">{{ sd.dish.name }}</option>
+                          }
+                          <option value="__OTHER__">Other – Enter dish name</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label for="fbMatchSelect" class="block text-xs font-semibold text-stone-700 mb-1">Recommendation Match</label>
+                        <select
+                          id="fbMatchSelect"
+                          name="fbMatchChoice"
+                          [(ngModel)]="fbMatchChoice"
+                          class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs text-stone-900"
+                        >
+                          <option value="exact_match">Exactly what I wanted</option>
+                          <option value="liked">I liked it</option>
+                          <option value="okay">It was okay</option>
+                          <option value="not_my_taste">Not my taste</option>
+                          <option value="avoid_similar">Do not recommend similar dishes</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    @if (fbDishSelection === '__OTHER__') {
+                      <div>
+                        <label for="fbCustomDishInput" class="block text-xs font-semibold text-stone-700 mb-1">
+                          Which dish did you try? <span class="text-[#C83228]">*</span>
+                        </label>
+                        <input
+                          id="fbCustomDishInput"
+                          name="fbCustomDishName"
+                          type="text"
+                          required
+                          [(ngModel)]="fbCustomDishName"
+                          placeholder="Enter the name of the dish"
+                          class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-white text-xs text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#C83228]/20 focus:border-[#C83228]"
+                        />
+                      </div>
+                    }
+
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div>
+                        <label for="fbRatingSelect" class="block text-xs font-semibold text-stone-700 mb-1">Overall (1–5★)</label>
+                        <select id="fbRatingSelect" name="fbRating" [(ngModel)]="fbRating" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs">
+                          <option [ngValue]="5">5 ★</option>
+                          <option [ngValue]="4">4 ★</option>
+                          <option [ngValue]="3">3 ★</option>
+                          <option [ngValue]="2">2 ★</option>
+                          <option [ngValue]="1">1 ★</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label for="fbTasteSelect" class="block text-xs font-semibold text-stone-700 mb-1">Taste</label>
+                        <select id="fbTasteSelect" name="fbTaste" [(ngModel)]="fbTaste" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs">
+                          <option [ngValue]="5">5 / 5</option>
+                          <option [ngValue]="4">4 / 5</option>
+                          <option [ngValue]="3">3 / 5</option>
+                          <option [ngValue]="2">2 / 5</option>
+                          <option [ngValue]="1">1 / 5</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label for="fbPortionSelect" class="block text-xs font-semibold text-stone-700 mb-1">Portion Size</label>
+                        <select id="fbPortionSelect" name="fbPortion" [(ngModel)]="fbPortion" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs">
+                          <option [ngValue]="5">5 / 5</option>
+                          <option [ngValue]="4">4 / 5</option>
+                          <option [ngValue]="3">3 / 5</option>
+                          <option [ngValue]="2">2 / 5</option>
+                          <option [ngValue]="1">1 / 5</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label for="fbValueSelect" class="block text-xs font-semibold text-stone-700 mb-1">Value for Money</label>
+                        <select id="fbValueSelect" name="fbValue" [(ngModel)]="fbValue" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs">
+                          <option [ngValue]="5">5 / 5</option>
+                          <option [ngValue]="4">4 / 5</option>
+                          <option [ngValue]="3">3 / 5</option>
+                          <option [ngValue]="2">2 / 5</option>
+                          <option [ngValue]="1">1 / 5</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                      <input
+                        type="text"
+                        name="fbDietaryMatch"
+                        [(ngModel)]="fbDietaryMatch"
+                        placeholder="Dietary note (optional, e.g. Vegetarian option)"
+                        class="sm:col-span-4 px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                      />
+                      <input
+                        type="text"
+                        name="fbComment"
+                        [(ngModel)]="fbComment"
+                        placeholder="Optional written feedback on taste, waiting time, or ambience..."
+                        class="sm:col-span-8 px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                      />
                     </div>
 
                     <div class="flex justify-end">
                       <button
-                        type="button"
-                        (click)="saveMenuSync(detail)"
-                        [disabled]="menuSyncBusy()"
-                        class="px-5 py-2 rounded-xl bg-[#C83228] hover:bg-[#AE271E] text-white text-xs font-semibold disabled:opacity-50"
+                        type="submit"
+                        [disabled]="feedbackBusy()"
+                        class="px-5 py-2.5 rounded-xl bg-[#C83228] hover:bg-[#AE271E] text-white text-xs font-semibold transition-colors disabled:opacity-50"
                       >
-                        {{ menuSyncBusy() ? 'Syncing to Cloud...' : 'Publish Daily Menu to Cloud Firestore' }}
+                        {{ feedbackBusy() ? 'Submitting...' : 'Submit Review' }}
                       </button>
                     </div>
-                  </div>
-                } @else {
-                  <div class="divide-y divide-stone-200/80 border border-stone-200/80 rounded-2xl overflow-hidden">
-                    @for (sd of detail.rankedDishes; track sd.dish.id) {
-                      <div class="p-4 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div class="space-y-1">
-                          <div class="flex items-center gap-2">
-                            <span class="text-sm font-semibold text-stone-900" [class.line-through]="!sd.dish.availableToday">
-                              {{ sd.dish.name }}
-                            </span>
-                            <span class="font-mono text-xs text-[#C83228] tabular-nums">
-                              {{ sd.score }}% fit
-                            </span>
-                            @if (!sd.dish.availableToday) {
-                              <span class="text-xs text-stone-400">(Sold out today)</span>
+                  </form>
+
+                  <!-- Existing Reviews List -->
+                  <div class="space-y-3">
+                    <h4 class="font-display text-base font-bold text-stone-900">Customer Reviews</h4>
+                    @if ((detail.restaurant.googleReviews?.length || 0) === 0 && reviewsForSelected(detail.restaurant.id).length === 0) {
+                      <p class="text-sm text-stone-500">No individual customer reviews accessible for this venue yet.</p>
+                    } @else {
+                      <div class="space-y-3">
+                        @for (rev of reviewsForSelected(detail.restaurant.id); track rev.id) {
+                          <div class="p-4 rounded-xl bg-white border border-stone-200/80 space-y-1 text-xs">
+                            <div class="flex items-center justify-between gap-2">
+                              <span class="font-semibold text-stone-900">{{ rev.authorName }} · {{ rev.dishName }}</span>
+                              <span class="font-stats font-semibold text-[#C83228]">{{ rev.rating }}★ · {{ matchChoiceLabel(rev.matchSentiment) }}</span>
+                            </div>
+                            @if (rev.comment) {
+                              <p class="text-stone-700">{{ rev.comment }}</p>
                             }
+                            <p class="text-stone-400">
+                              Foodie Review
+                              @if (rev.isUserSubmittedDish) {
+                                <span> · User-submitted dish</span>
+                              }
+                            </p>
                           </div>
-                          <p class="text-xs text-stone-600">{{ sd.dish.description }}</p>
-                          <p class="text-xs text-stone-500 font-mono tabular-nums">
-                            {{ sd.dish.calories }} kcal · {{ sd.dish.proteinGrams }}g protein · {{ sd.dish.spice }} spice · {{ sd.dish.dietaryTags.join(', ') }}
-                          </p>
-                        </div>
-                        <div class="text-right shrink-0">
-                          <span class="font-mono text-base font-semibold text-stone-900 tabular-nums">
-                            {{ store.currency().currencySymbol }}{{ sd.dish.price }}
-                          </span>
-                        </div>
+                        }
+
+                        @for (gr of detail.restaurant.googleReviews || []; track gr.author + gr.text) {
+                          <div class="p-4 rounded-xl bg-white border border-stone-200/80 space-y-1 text-xs">
+                            <div class="flex items-center justify-between gap-2">
+                              <span class="font-semibold text-stone-900">{{ gr.author }}</span>
+                              <span class="font-stats font-semibold text-amber-700">{{ gr.rating }}★ {{ gr.relativeTime ? '· ' + gr.relativeTime : '' }}</span>
+                            </div>
+                            <p class="text-stone-700 leading-relaxed">{{ gr.text }}</p>
+                            <p class="text-[11px] text-stone-400">Source: Google Places review snippet</p>
+                          </div>
+                        }
                       </div>
                     }
                   </div>
-                }
-              </div>
-
-              <!-- Submit Dish Feedback & Retrain Model -->
-              <form (ngSubmit)="submitRestaurantFeedback(detail)" class="p-5 rounded-2xl bg-[#FAF9F6] border border-stone-200/80 space-y-4">
-                <div>
-                  <h3 class="font-display text-lg font-semibold text-stone-900">
-                    Rate a Dish &amp; Train Recommendations
-                  </h3>
-                  <p class="text-xs text-stone-600">
-                    Your feedback is saved to Cloud Firestore and immediately retrains your personal ML recommendation weights.
-                  </p>
                 </div>
+              }
 
-                @if (feedbackStatus()) {
-                  <p class="text-xs font-semibold text-emerald-700">{{ feedbackStatus() }}</p>
-                }
-                @if (feedbackError()) {
-                  <p class="text-xs font-semibold text-red-700">{{ feedbackError() }}</p>
-                }
+              <!-- TAB 4: INSIGHTS (What Diners Say + Real Analytics) -->
+              @if (activeTab() === 'insights') {
+                <app-restaurant-analytics-panel
+                  [restaurant]="detail.restaurant"
+                  [communityReviews]="reviewsForSelected(detail.restaurant.id)"
+                  [ratingSnapshots]="selectedSnapshots()"
+                />
+              }
 
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label class="block text-xs font-semibold text-stone-700 mb-1">Dish</label>
-                    <select
-                      name="fbDishName"
-                      [(ngModel)]="fbDishName"
-                      class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs text-stone-900"
-                    >
-                      @for (sd of detail.rankedDishes; track sd.dish.id) {
-                        <option [value]="sd.dish.name">{{ sd.dish.name }}</option>
+              <!-- TAB 5: AI RECOMMENDATION (Gemini Analysis) -->
+              @if (activeTab() === 'ai') {
+                <div class="space-y-4">
+                  <div class="p-5 rounded-2xl bg-[#FAF8F5] border border-stone-200/80 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p class="text-xs font-medium text-[#C83228]">Gemini LLM ({{ store.geminiModel() }})</p>
+                      <h3 class="font-display text-lg font-bold text-stone-900">
+                        Personalized AI Restaurant Analysis
+                      </h3>
+                      @if (currentAnalysis(detail.restaurant.id); as cachedAi) {
+                        <p class="text-[11px] text-stone-500 mt-0.5">
+                          Last generated: {{ formatTimeShort(cachedAi.generatedAt) }}
+                        </p>
                       }
-                    </select>
-                  </div>
-                  <div>
-                    <label class="block text-xs font-semibold text-stone-700 mb-1">Rating</label>
-                    <select
-                      name="fbRating"
-                      [(ngModel)]="fbRating"
-                      class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs text-stone-900"
+                    </div>
+                    <button
+                      type="button"
+                      (click)="runRestaurantAnalysis(detail)"
+                      [disabled]="analysisBusy()"
+                      class="px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold transition-colors disabled:opacity-50"
                     >
-                      <option [ngValue]="5">5★ — Exceptional</option>
-                      <option [ngValue]="4">4★ — Very Good</option>
-                      <option [ngValue]="3">3★ — Solid</option>
-                      <option [ngValue]="2">2★ — Underwhelming</option>
-                      <option [ngValue]="1">1★ — Poor Match</option>
-                    </select>
+                      @if (analysisBusy()) {
+                        Generating Analysis...
+                      } @else if (currentAnalysis(detail.restaurant.id)) {
+                        Regenerate Analysis
+                      } @else {
+                        Generate AI Analysis
+                      }
+                    </button>
                   </div>
-                  <div>
-                    <label class="block text-xs font-semibold text-stone-700 mb-1">Recommendation Match</label>
-                    <select
-                      name="fbHelpful"
-                      [(ngModel)]="fbHelpful"
-                      class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs text-stone-900"
-                    >
-                      <option value="up">Accurate Match (Boost Weight)</option>
-                      <option value="down">Not My Taste (Adjust Weight)</option>
-                    </select>
-                  </div>
-                </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                  <input
-                    type="text"
-                    name="fbDietaryMatch"
-                    [(ngModel)]="fbDietaryMatch"
-                    placeholder="Dietary accuracy (e.g. Gluten-Free Verified)"
-                    class="sm:col-span-4 px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
-                  />
-                  <input
-                    type="text"
-                    name="fbComment"
-                    [(ngModel)]="fbComment"
-                    placeholder="Share a note on flavor, portion, or freshness..."
-                    class="sm:col-span-8 px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
-                  />
-                </div>
+                  @if (analysisBusy()) {
+                    <div class="p-8 rounded-2xl border border-stone-200 text-center space-y-2 animate-pulse">
+                      <div class="w-7 h-7 rounded-full border-2 border-[#C83228] border-t-transparent animate-spin mx-auto"></div>
+                      <p class="text-sm font-medium text-stone-800">Analyzing verified details, customer reviews, and your preferences...</p>
+                    </div>
+                  }
 
-                <div class="flex justify-end">
-                  <button
-                    type="submit"
-                    [disabled]="feedbackBusy()"
-                    class="px-5 py-2.5 rounded-xl bg-[#C83228] hover:bg-[#AE271E] text-white text-xs font-semibold transition-colors disabled:opacity-50"
-                  >
-                    {{ feedbackBusy() ? 'Submitting & Retraining...' : 'Submit Feedback & Retrain Model' }}
-                  </button>
+                  @if (analysisError()) {
+                    <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-3">
+                      <span>{{ analysisError() }}</span>
+                      <button
+                        type="button"
+                        (click)="runRestaurantAnalysis(detail)"
+                        class="px-3.5 py-1.5 rounded-lg bg-amber-900 text-white text-xs font-semibold"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  }
+
+                  @if (currentAnalysis(detail.restaurant.id); as aiInfo) {
+                    <div class="space-y-4 text-xs sm:text-sm text-stone-700 animate-panel-in">
+                      <div class="p-4 rounded-xl bg-white border border-stone-200/80 space-y-1">
+                        <p class="text-xs font-semibold text-stone-500">Restaurant Overview</p>
+                        <p class="text-stone-900 leading-relaxed">{{ aiInfo.overview }}</p>
+                      </div>
+
+                      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="p-4 rounded-xl bg-white border border-stone-200/80 space-y-2">
+                          <p class="text-xs font-semibold text-emerald-800">What Customers Appreciate</p>
+                          <ul class="list-disc pl-4 space-y-1 text-xs">
+                            @for (item of aiInfo.whatCustomersAppreciate; track item) {
+                              <li>{{ item }}</li>
+                            }
+                          </ul>
+                        </div>
+                        <div class="p-4 rounded-xl bg-white border border-stone-200/80 space-y-2">
+                          <p class="text-xs font-semibold text-rose-800">Common Complaints</p>
+                          <ul class="list-disc pl-4 space-y-1 text-xs">
+                            @for (item of aiInfo.commonComplaints; track item) {
+                              <li>{{ item }}</li>
+                            }
+                          </ul>
+                        </div>
+                      </div>
+
+                      @if (aiInfo.recommendedDishes.length > 0) {
+                        <div class="p-4 rounded-xl bg-white border border-stone-200/80 space-y-2">
+                          <p class="text-xs font-semibold text-stone-900">Recommended Dishes (Verified / Mentioned)</p>
+                          <div class="space-y-1.5">
+                            @for (d of aiInfo.recommendedDishes; track d.dishName) {
+                              <p class="text-xs">
+                                <span class="font-semibold text-stone-900">{{ d.dishName }}</span>
+                                @if (d.priceLabel) {
+                                  <span class="font-stats text-[#C83228] ml-1">({{ d.priceLabel }})</span>
+                                }
+                                — {{ d.reason }}
+                              </p>
+                            }
+                          </div>
+                        </div>
+                      }
+
+                      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="p-4 rounded-xl bg-white border border-stone-200/80 space-y-1">
+                          <p class="text-xs font-semibold text-stone-500">Budget Suitability</p>
+                          <p class="text-xs text-stone-800">{{ aiInfo.budgetSuitability }}</p>
+                        </div>
+                        <div class="p-4 rounded-xl bg-white border border-stone-200/80 space-y-1">
+                          <p class="text-xs font-semibold text-stone-500">Dietary Considerations</p>
+                          <p class="text-xs text-stone-800">{{ aiInfo.dietaryConsiderations }}</p>
+                        </div>
+                        <div class="p-4 rounded-xl bg-white border border-stone-200/80 space-y-1">
+                          <p class="text-xs font-semibold text-stone-500">Service &amp; Waiting Time</p>
+                          <p class="text-xs text-stone-800">{{ aiInfo.serviceAndWaitTime }}</p>
+                        </div>
+                        <div class="p-4 rounded-xl bg-white border border-stone-200/80 space-y-1">
+                          <p class="text-xs font-semibold text-stone-500">Suitability for Your Preferences</p>
+                          <p class="text-xs text-stone-800">{{ aiInfo.suitabilityForUser }}</p>
+                        </div>
+                      </div>
+
+                      @if (aiInfo.thingsToKnowBeforeVisiting.length > 0) {
+                        <div class="p-4 rounded-xl bg-white border border-stone-200/80 space-y-1.5">
+                          <p class="text-xs font-semibold text-stone-900">Things to Know Before Visiting</p>
+                          <ul class="list-disc pl-4 space-y-1 text-xs">
+                            @for (tip of aiInfo.thingsToKnowBeforeVisiting; track tip) {
+                              <li>{{ tip }}</li>
+                            }
+                          </ul>
+                        </div>
+                      }
+
+                      <div class="p-4 rounded-xl bg-[#FAF8F5] border border-stone-200/80 space-y-1">
+                        <p class="text-xs font-semibold text-[#C83228]">Overall Recommendation</p>
+                        <p class="text-sm font-medium text-stone-900">{{ aiInfo.overallRecommendation }}</p>
+                      </div>
+
+                      <p class="text-[11px] text-stone-500">
+                        <span class="font-semibold">Sources &amp; limitations:</span> {{ aiInfo.informationSourcesAndLimitations }}
+                      </p>
+                    </div>
+                  }
                 </div>
-              </form>
+              }
             </div>
           </div>
         </div>
@@ -1183,11 +1660,12 @@ export class DashboardComponent {
   readonly cityHubs = CITY_HUBS;
   readonly cuisines = ALL_CUISINES;
   readonly dietaryTags = ALL_DIETARY_TAGS;
+  readonly supportedCurrencies = SUPPORTED_DISPLAY_CURRENCIES;
   readonly defaultWeights = {
     cuisineWeight: 0.28,
-    dietaryWeight: 0.26,
-    distanceWeight: 0.22,
-    ratingWeight: 0.15,
+    dietaryWeight: 0.24,
+    distanceWeight: 0.25,
+    ratingWeight: 0.14,
     valueWeight: 0.09,
   };
 
@@ -1196,50 +1674,81 @@ export class DashboardComponent {
   readonly gpsMessage = signal<string | null>(null);
   readonly resyncBusy = signal(false);
 
-  // Ranked restaurant derived signals
+  manualLocationQuery = '';
+  readonly locationSearchBusy = signal(false);
+  readonly locationSearchError = signal<string | null>(null);
+
+  readonly brokenPhotoUrls = signal<Set<string>>(new Set());
+
   readonly rankedList = computed(() => this.store.rankedRestaurants());
   readonly topMatch = computed(() => this.rankedList()[0] ?? null);
-  readonly visibleRestaurants = computed(() =>
-    this.rankedList().slice(0, this.visibleCount())
-  );
+  readonly visibleRestaurants = computed(() => this.rankedList().slice(0, this.visibleCount()));
 
-  // Selected Restaurant detail modal state (reactively reflects live Firestore updates!)
   private readonly selectedRestaurantId = signal<string | null>(null);
   readonly selectedRestaurant = computed<ScoredRestaurant | null>(() => {
     const id = this.selectedRestaurantId();
     if (!id) return null;
     return this.rankedList().find((r) => r.restaurant.id === id) ?? null;
   });
+  readonly activeTab = signal<DetailTab>('overview');
+  readonly selectedSnapshots = signal<RatingSnapshot[]>([]);
 
   // Concierge state
   cravingQuery = '';
-  readonly conciergePresets = [
-    'High-protein gluten-free lunch closest to me',
-    'Quick vegetarian dinner under $16',
-    'Top-rated spicy bowl nearby',
-  ];
   readonly aiBusy = signal(false);
   readonly aiError = signal<string | null>(null);
   readonly aiResult = signal<AiRecommendationResponse | null>(null);
+  readonly geminiTestBusy = signal(false);
+  readonly geminiTestStatus = signal<{ ok: boolean; message: string } | null>(null);
 
-  // Per-restaurant AI analysis state
+  readonly conciergePlaceholder = computed(() => {
+    const budgetExample = formatIsoPrice(
+      this.store.currency().budgetCeilings['$$'],
+      this.store.currency().currencyCode,
+      this.store.currency().locale
+    );
+    return `e.g. Find vegetarian restaurants near me under ${budgetExample}`;
+  });
+
+  readonly conciergePresets = computed(() => {
+    const budgetExample = formatIsoPrice(
+      this.store.currency().budgetCeilings['$$'],
+      this.store.currency().currencyCode,
+      this.store.currency().locale
+    );
+    return [
+      'Find vegetarian restaurants near me',
+      `Suggest a restaurant within my ${budgetExample} budget`,
+      'Find restaurants suitable for a family dinner',
+      'Compare the closest top-rated restaurants',
+      'Suggest a restaurant based on my previous ratings',
+    ];
+  });
+
+  // Independent per-restaurant AI analysis cache
   readonly analysisBusy = signal(false);
   readonly analysisError = signal<string | null>(null);
-  readonly restaurantAnalysis = signal<AiRestaurantAnalysis | null>(null);
+  readonly analysisByRestaurant = signal<Map<string, AiRestaurantAnalysis>>(new Map());
 
-  // Menu sync editor state
+  // Menu sync editor state (owner/admin only)
   readonly menuEditorOpen = signal(false);
   readonly editableMenu = signal<DailyDish[]>([]);
+  editableMenuType: 'daily' | 'regular' = 'regular';
   readonly menuSyncBusy = signal(false);
   readonly menuSyncStatus = signal<string | null>(null);
   newDishName = '';
-  newDishPrice = 16;
+  newDishPrice = 0;
+  newDishClass: 'vegetarian' | 'vegan' | 'non-vegetarian' = 'vegetarian';
 
-  // Feedback form state
-  fbDishName = '';
+  // Rate Your Food Experience form state
+  fbDishSelection = '__OTHER__';
+  fbCustomDishName = '';
   fbRating = 5;
-  fbHelpful: 'up' | 'down' = 'up';
-  fbDietaryMatch = 'Dietary Match Verified';
+  fbTaste = 5;
+  fbPortion = 5;
+  fbValue = 5;
+  fbMatchChoice: MatchFeedbackChoice = 'exact_match';
+  fbDietaryMatch = '';
   fbComment = '';
   readonly feedbackBusy = signal(false);
   readonly feedbackStatus = signal<string | null>(null);
@@ -1271,8 +1780,148 @@ export class DashboardComponent {
     }
   }
 
-  imageFor(key: string): string {
-    return IMAGE_ASSET_MAP[key] ?? IMAGE_ASSET_MAP['hero_table'];
+  @HostListener('document:keydown.escape')
+  onEscapeKey(): void {
+    if (this.selectedRestaurantId()) {
+      this.closeDetail();
+    }
+  }
+
+  providerDisplayName(): string {
+    switch (this.store.placesSource()) {
+      case 'google_places':
+        return 'Google Places API (New)';
+      case 'google_maps_and_osm':
+        return 'Google Maps & OpenStreetMap';
+      case 'openstreetmap':
+        return 'OpenStreetMap Nominatim';
+      default:
+        return 'Live Discovery';
+    }
+  }
+
+  formatDist(km: number): string {
+    return formatDistanceLabel(km);
+  }
+
+  formatMoney(amount: number, sourceCurrencyCode?: string) {
+    return this.store.formatDisplayPrice(amount, sourceCurrencyCode);
+  }
+
+  formatTimeShort(iso: string): string {
+    try {
+      return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return iso;
+    }
+  }
+
+  priceSummary(r: Restaurant): string | null {
+    if (r.avgPrice != null) {
+      const formatted = this.store.formatDisplayPrice(r.avgPrice, r.currencyCode);
+      return `Avg ${formatted.text}${r.priceTier ? ` (${r.priceTier})` : ''}`;
+    }
+    if (r.priceRangeLabel) return r.priceRangeLabel;
+    if (r.priceTier) return `Tier ${r.priceTier}`;
+    return null;
+  }
+
+  validPhotos(r: Restaurant) {
+    const broken = this.brokenPhotoUrls();
+    return (r.photos ?? []).filter((p) => p.url && !broken.has(p.url));
+  }
+
+  primaryPhoto(r: Restaurant) {
+    return this.validPhotos(r)[0] ?? null;
+  }
+
+  markPhotoBroken(url: string): void {
+    this.brokenPhotoUrls.update((prev) => {
+      const next = new Set(prev);
+      next.add(url);
+      return next;
+    });
+  }
+
+  venueFeatures(r: Restaurant): string[] {
+    const out: string[] = [];
+    if (r.dineIn) out.push('Dine-in');
+    if (r.takeout) out.push('Takeout');
+    if (r.delivery) out.push('Delivery');
+    if (r.goodForGroups) out.push('Good for groups');
+    if (r.goodForChildren) out.push('Family-friendly');
+    return out;
+  }
+
+  visibleTabs(detail: ScoredRestaurant): Array<{ id: DetailTab; label: string }> {
+    const tabs: Array<{ id: DetailTab; label: string }> = [
+      { id: 'overview', label: 'Overview' },
+    ];
+    if (detail.restaurant.dailyMenu.length > 0 || this.store.canEditRestaurantMenu(detail.restaurant)) {
+      tabs.push({ id: 'menu', label: 'Menu' });
+    }
+    tabs.push(
+      { id: 'reviews', label: 'Customer Reviews' },
+      { id: 'insights', label: 'Insights' },
+      { id: 'ai', label: 'AI Recommendation' }
+    );
+    return tabs;
+  }
+
+  selectDetailTab(tab: DetailTab, detail: ScoredRestaurant): void {
+    this.activeTab.set(tab);
+    if (tab === 'insights') {
+      void this.store.loadRatingHistory(detail.restaurant).then((snaps) => {
+        this.selectedSnapshots.set(snaps);
+      });
+    }
+  }
+
+  reviewsForSelected(restaurantId: string) {
+    return this.store.liveReviews().filter((r) => r.restaurantId === restaurantId);
+  }
+
+  currentAnalysis(restaurantId: string): AiRestaurantAnalysis | null {
+    return this.analysisByRestaurant().get(restaurantId) ?? null;
+  }
+
+  matchChoiceLabel(choice?: MatchFeedbackChoice): string {
+    switch (choice) {
+      case 'exact_match':
+        return 'Exactly what I wanted';
+      case 'liked':
+        return 'I liked it';
+      case 'okay':
+        return 'It was okay';
+      case 'not_my_taste':
+        return 'Not my taste';
+      case 'avoid_similar':
+        return 'Avoid similar';
+      default:
+        return 'Reviewed';
+    }
+  }
+
+  async refreshPlaces(): Promise<void> {
+    await this.store.loadNearbyPlaces(this.store.userLat(), this.store.userLng(), true);
+  }
+
+  async handleLocationSearch(): Promise<void> {
+    const q = this.manualLocationQuery.trim();
+    if (!q) return;
+    this.locationSearchBusy.set(true);
+    this.locationSearchError.set(null);
+    this.gpsMessage.set(null);
+    try {
+      await this.store.searchLocation(q);
+      this.visibleCount.set(12);
+    } catch (error) {
+      this.locationSearchError.set(
+        error instanceof Error ? error.message : 'Unable to locate that address.'
+      );
+    } finally {
+      this.locationSearchBusy.set(false);
+    }
   }
 
   async handleResyncDatabase(): Promise<void> {
@@ -1308,14 +1957,15 @@ export class DashboardComponent {
   async handleDetectGps(): Promise<void> {
     this.gpsBusy.set(true);
     this.gpsMessage.set(null);
+    this.locationSearchError.set(null);
     try {
       const label = await this.store.detectLiveLocation();
-      this.gpsMessage.set(`Updated anchor to ${label}. Rankings recalculated by distance.`);
+      this.gpsMessage.set(`Updated location to ${label}. Currency set to ${this.store.currency().currencyCode}.`);
       this.visibleCount.set(12);
     } catch (error) {
       this.gpsMessage.set(
         error instanceof Error
-          ? `${error.message} Using selected city hub instead.`
+          ? `${error.message} Using selected location instead.`
           : 'Could not detect GPS location.'
       );
     } finally {
@@ -1325,16 +1975,23 @@ export class DashboardComponent {
 
   openRestaurantDetail(item: ScoredRestaurant): void {
     this.selectedRestaurantId.set(item.restaurant.id);
-    this.restaurantAnalysis.set(null);
+    this.activeTab.set('overview');
     this.analysisError.set(null);
     this.menuEditorOpen.set(false);
     this.menuSyncStatus.set(null);
     this.feedbackStatus.set(null);
     this.feedbackError.set(null);
-    this.fbDishName = item.topDish.dish.name;
+    this.selectedSnapshots.set([]);
+
+    this.fbDishSelection = item.topDish ? item.topDish.dish.name : '__OTHER__';
+    this.fbCustomDishName = '';
     this.fbComment = '';
+    this.fbDietaryMatch = '';
     this.fbRating = 5;
-    this.fbHelpful = 'up';
+    this.fbTaste = 5;
+    this.fbPortion = 5;
+    this.fbValue = 5;
+    this.fbMatchChoice = 'exact_match';
   }
 
   openById(restaurantId: string): void {
@@ -1346,6 +2003,22 @@ export class DashboardComponent {
 
   closeDetail(): void {
     this.selectedRestaurantId.set(null);
+  }
+
+  async runGeminiTest(): Promise<void> {
+    this.geminiTestBusy.set(true);
+    this.geminiTestStatus.set(null);
+    try {
+      const res = await this.store.testGeminiConnectivity();
+      this.geminiTestStatus.set({ ok: res.ok, message: res.message });
+    } catch (error) {
+      this.geminiTestStatus.set({
+        ok: false,
+        message: error instanceof Error ? error.message : 'Unable to reach Gemini API.',
+      });
+    } finally {
+      this.geminiTestBusy.set(false);
+    }
   }
 
   async askAiConcierge(): Promise<void> {
@@ -1366,7 +2039,11 @@ export class DashboardComponent {
     this.analysisError.set(null);
     try {
       const result = await this.store.analyzeRestaurant(detail.restaurant);
-      this.restaurantAnalysis.set(result);
+      this.analysisByRestaurant.update((prev) => {
+        const next = new Map(prev);
+        next.set(detail.restaurant.id, result);
+        return next;
+      });
     } catch (error) {
       this.analysisError.set(
         error instanceof Error ? error.message : 'Unable to generate restaurant analysis.'
@@ -1382,14 +2059,16 @@ export class DashboardComponent {
       return;
     }
     this.editableMenu.set(detail.restaurant.dailyMenu.map((d) => ({ ...d, dietaryTags: [...d.dietaryTags] })));
+    this.editableMenuType = detail.restaurant.menuType === 'daily' ? 'daily' : 'regular';
+    this.newDishPrice = this.store.currency().budgetCeilings['$'];
     this.menuSyncStatus.set(null);
     this.menuEditorOpen.set(true);
   }
 
   updateEditableDishPrice(index: number, price: number): void {
-    const clean = Math.max(1, Math.min(250, Number(price) || 1));
+    const clean = Math.max(1, Math.min(100000, Number(price) || 1));
     this.editableMenu.update((list) =>
-      list.map((d, idx) => (idx === index ? { ...d, price: clean } : d))
+      list.map((d, idx) => (idx === index ? { ...d, price: clean, originalPrice: clean } : d))
     );
   }
 
@@ -1399,26 +2078,35 @@ export class DashboardComponent {
     );
   }
 
-  addNewSpecialDish(): void {
+  addNewSpecialDish(detail: ScoredRestaurant): void {
     const name = this.newDishName.trim();
     if (!name) return;
-    const price = Math.max(1, Math.min(250, Number(this.newDishPrice) || 16));
+    const price = Math.max(1, Math.min(100000, Number(this.newDishPrice) || 1));
     const current = this.editableMenu();
     if (current.length >= 12) return;
+
+    const tags =
+      this.newDishClass === 'vegan'
+        ? ['Vegan', 'Vegetarian']
+        : this.newDishClass === 'vegetarian'
+          ? ['Vegetarian']
+          : [];
 
     this.editableMenu.set([
       ...current,
       {
-        id: `special-${Date.now()}`,
+        id: `dish-${Date.now()}`,
         name: name.slice(0, 80),
-        category: 'Chef Special',
+        category: this.editableMenuType === 'daily' ? 'Chef Special' : 'Main',
         price,
-        calories: 520,
-        proteinGrams: 26,
+        originalPrice: price,
+        currencyCode: detail.restaurant.currencyCode || this.store.currency().currencyCode,
         spice: 'medium',
-        dietaryTags: ['Chef Special', 'Gluten-Free'],
+        dietaryTags: tags,
+        dietaryClassification: this.newDishClass,
         availableToday: true,
-        description: "Today's freshly added kitchen special synced live to Cloud Firestore.",
+        description: 'Official menu item published by restaurant owner/administrator.',
+        source: this.store.isAdminUser() ? 'admin' : 'owner',
       },
     ]);
     this.newDishName = '';
@@ -1428,36 +2116,54 @@ export class DashboardComponent {
     this.menuSyncBusy.set(true);
     this.menuSyncStatus.set(null);
     try {
-      await this.store.syncDailyMenuUpdate(detail.restaurant, this.editableMenu());
+      await this.store.syncOfficialMenuUpdate(
+        detail.restaurant,
+        this.editableMenu(),
+        this.editableMenuType
+      );
       this.menuEditorOpen.set(false);
-      this.menuSyncStatus.set('Daily menu synced live to Cloud Firestore.');
+      this.menuSyncStatus.set('Official menu saved to Cloud Firestore.');
     } catch (error) {
-      this.menuSyncStatus.set(error instanceof Error ? error.message : 'Menu sync failed.');
+      this.menuSyncStatus.set(error instanceof Error ? error.message : 'Menu update failed.');
     } finally {
       this.menuSyncBusy.set(false);
     }
   }
 
   async submitRestaurantFeedback(detail: ScoredRestaurant): Promise<void> {
+    if (this.feedbackBusy()) return;
+
+    const isOther = this.fbDishSelection === '__OTHER__';
+    const dishName = isOther ? this.fbCustomDishName.trim() : this.fbDishSelection.trim();
+    if (!dishName) {
+      this.feedbackError.set('Please enter the name of the dish you tried.');
+      return;
+    }
+
     this.feedbackBusy.set(true);
     this.feedbackStatus.set(null);
     this.feedbackError.set(null);
     try {
       await this.store.submitFeedback({
         restaurant: detail.restaurant,
-        dishName: this.fbDishName || detail.topDish.dish.name,
+        dishName,
+        isUserSubmittedDish: isOther,
         rating: Number(this.fbRating),
-        helpfulVote: this.fbHelpful,
+        tasteRating: Number(this.fbTaste),
+        portionRating: Number(this.fbPortion),
+        valueRating: Number(this.fbValue),
+        matchSentiment: this.fbMatchChoice,
         comment: this.fbComment,
-        dietaryMatch: this.fbDietaryMatch,
+        dietaryMatch: this.fbDietaryMatch || 'Not specified',
       });
-      this.feedbackStatus.set(
-        'Review saved to Cloud Firestore and personal ML weights retrained!'
-      );
+      this.feedbackStatus.set('Review submitted to Cloud Firestore and preferences updated.');
       this.fbComment = '';
+      if (isOther) {
+        this.fbCustomDishName = '';
+      }
     } catch (error) {
       this.feedbackError.set(
-        error instanceof Error ? error.message : 'Could not save feedback.'
+        error instanceof Error ? error.message : 'Could not save review.'
       );
     } finally {
       this.feedbackBusy.set(false);
@@ -1486,7 +2192,7 @@ export class DashboardComponent {
         budgetTier: this.prefBudget(),
         spiceTolerance: this.prefSpice(),
       });
-      this.prefsSavedMessage.set('Preferences saved & nearby Restaurant rankings updated.');
+      this.prefsSavedMessage.set('Preferences saved & rankings updated.');
     } finally {
       this.prefsBusy.set(false);
     }

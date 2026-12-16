@@ -1,226 +1,356 @@
-import { Component, computed, input } from '@angular/core';
+import { Component, computed, inject, input, signal } from '@angular/core';
 import type {
-  DimensionScores,
   ModelWeights,
+  RatingSnapshot,
   Restaurant,
+  ReviewFeedback,
 } from '../models/restaurant.models';
+import { AnalyticsService } from '../services/analytics.service';
 
 @Component({
-  selector: 'app-restaurant-radar-chart',
+  selector: 'app-restaurant-analytics-panel',
   standalone: true,
   template: `
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-      <!-- 5-Axis Quality Radar -->
-      <div class="p-5 rounded-2xl bg-[#FAF9F6] border border-stone-200/80">
-        <div class="flex items-center justify-between mb-3">
-          <div>
-            <p class="text-xs font-medium text-stone-500">Quality Profile</p>
-            <h4 class="text-sm font-semibold text-stone-900">5-Axis Restaurant Index</h4>
-          </div>
-          <span class="font-mono text-xs font-semibold text-[#C83228] tabular-nums">
-            Avg {{ averageScore() }}/100
-          </span>
+    <div class="space-y-6">
+      <!-- A. Overall Customer Rating Header -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="p-4 rounded-2xl bg-[#FAF8F5] border border-stone-200/80">
+          <p class="text-xs font-medium text-stone-500">Overall Rating</p>
+          @if (restaurant().rating != null) {
+            <p class="mt-1 font-stats text-3xl font-bold text-stone-900 tabular-nums">
+              {{ restaurant().rating!.toFixed(2) }} <span class="text-amber-500 text-2xl">★</span>
+            </p>
+            <p class="mt-1 text-xs text-stone-600">
+              {{ restaurant().reviewCount.toLocaleString() }} total reviews · {{ sourceLabel() }}
+            </p>
+          } @else {
+            <p class="mt-1 font-display text-lg font-semibold text-stone-700">No verified rating yet</p>
+            <p class="mt-1 text-xs text-stone-500">Provider has no rating for this venue yet.</p>
+          }
+          @if (restaurant().lastFetchedAt) {
+            <p class="mt-1.5 text-[11px] text-stone-400">
+              Updated {{ formatTimestamp(restaurant().lastFetchedAt!) }}
+            </p>
+          }
         </div>
 
-        <svg viewBox="0 0 260 230" class="w-full max-w-[260px] mx-auto block" role="img" aria-label="Restaurant 5-axis quality radar chart">
-          <!-- Concentric Grid Pentagons -->
-          @for (ring of rings; track ring) {
-            <polygon
-              [attr.points]="pentagonPoints(ring)"
-              fill="none"
-              stroke="#E7E5E4"
-              stroke-width="1"
-            />
-          }
+        <!-- C. Customer Sentiment Summary -->
+        <div class="sm:col-span-2 p-4 rounded-2xl bg-[#FAF8F5] border border-stone-200/80 flex flex-col justify-between">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p class="text-xs font-medium text-stone-500">Customer Sentiment Analysis</p>
+              <p class="text-xs text-stone-600">{{ insights().sentiment.methodLabel }}</p>
+            </div>
+            <span class="font-stats text-xs font-semibold text-stone-700 tabular-nums">
+              Sample: {{ insights().sentiment.sampleSize }} review{{ insights().sentiment.sampleSize === 1 ? '' : 's' }}
+            </span>
+          </div>
 
-          <!-- Spokes -->
-          @for (axis of axes(); track axis.label) {
-            <line
-              x1="130"
-              y1="115"
-              [attr.x2]="axis.outerX"
-              [attr.y2]="axis.outerY"
-              stroke="#E7E5E4"
-              stroke-width="1"
-            />
+          @if (insights().sentiment.sampleSize === 0) {
+            <p class="mt-3 text-sm text-stone-600">
+              Not enough customer review text available yet to compute sentiment percentages.
+            </p>
+          } @else {
+            <div class="mt-3 space-y-2.5">
+              <div class="h-3 w-full rounded-full overflow-hidden flex bg-stone-200" role="img" aria-label="Customer sentiment distribution">
+                <div
+                  class="bg-emerald-600 h-full transition-all"
+                  [style.width.%]="insights().sentiment.positivePct"
+                  [title]="'Positive: ' + insights().sentiment.positivePct + '%'"
+                ></div>
+                <div
+                  class="bg-amber-400 h-full transition-all"
+                  [style.width.%]="insights().sentiment.neutralPct"
+                  [title]="'Neutral: ' + insights().sentiment.neutralPct + '%'"
+                ></div>
+                <div
+                  class="bg-rose-600 h-full transition-all"
+                  [style.width.%]="insights().sentiment.negativePct"
+                  [title]="'Negative: ' + insights().sentiment.negativePct + '%'"
+                ></div>
+              </div>
+              <div class="flex flex-wrap items-center gap-4 text-xs font-stats tabular-nums">
+                <span class="inline-flex items-center gap-1.5 text-emerald-800 font-semibold">
+                  <span class="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
+                  Positive: {{ insights().sentiment.positivePct }}% ({{ insights().sentiment.positiveCount }})
+                </span>
+                <span class="inline-flex items-center gap-1.5 text-amber-800 font-semibold">
+                  <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+                  Neutral: {{ insights().sentiment.neutralPct }}% ({{ insights().sentiment.neutralCount }})
+                </span>
+                <span class="inline-flex items-center gap-1.5 text-rose-800 font-semibold">
+                  <span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span>
+                  Negative: {{ insights().sentiment.negativePct }}% ({{ insights().sentiment.negativeCount }})
+                </span>
+              </div>
+            </div>
           }
-
-          <!-- Data Polygon -->
-          <polygon
-            [attr.points]="dataPolygon()"
-            fill="rgba(200, 50, 40, 0.16)"
-            stroke="#C83228"
-            stroke-width="2"
-            stroke-linejoin="round"
-          />
-
-          <!-- Vertices & Labels -->
-          @for (axis of axes(); track axis.label) {
-            <circle
-              [attr.cx]="axis.valueX"
-              [attr.cy]="axis.valueY"
-              r="3.5"
-              fill="#C83228"
-            />
-            <text
-              [attr.x]="axis.labelX"
-              [attr.y]="axis.labelY"
-              text-anchor="middle"
-              dominant-baseline="middle"
-              class="fill-stone-600 text-[10px] font-medium"
-            >
-              {{ axis.label }}
-            </text>
-            <text
-              [attr.x]="axis.labelX"
-              [attr.y]="axis.labelY + 12"
-              text-anchor="middle"
-              dominant-baseline="middle"
-              class="fill-stone-900 text-[10px] font-mono font-semibold"
-            >
-              {{ axis.value }}
-            </text>
-          }
-        </svg>
+        </div>
       </div>
 
-      <!-- 7-Day Rating Trajectory -->
-      <div class="p-5 rounded-2xl bg-[#FAF9F6] border border-stone-200/80 flex flex-col justify-between">
-        <div class="flex items-center justify-between mb-3">
+      <!-- What Diners Say -->
+      <div class="p-5 rounded-2xl bg-white border border-stone-200/80 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p class="text-xs font-medium text-stone-500">Rolling Feedback</p>
-            <h4 class="text-sm font-semibold text-stone-900">7-Day Rating Trajectory</h4>
+            <p class="text-xs font-medium text-[#C83228]">Review-Driven Breakdown</p>
+            <h4 class="font-display text-lg font-semibold text-stone-900">What Diners Say</h4>
           </div>
-          <span class="font-mono text-xs font-semibold text-emerald-700 tabular-nums">
-            {{ latestTrend() }}★
+          <span class="text-xs text-stone-500 font-stats tabular-nums">
+            Based on {{ insights().combinedReviewSampleCount }} accessible review{{ insights().combinedReviewSampleCount === 1 ? '' : 's' }}
           </span>
         </div>
 
-        <svg viewBox="0 0 280 150" class="w-full h-40 block" role="img" aria-label="7-day restaurant rating sparkline">
-          <defs>
-            <linearGradient id="trendGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#C83228" stop-opacity="0.22" />
-              <stop offset="100%" stop-color="#C83228" stop-opacity="0" />
-            </linearGradient>
-          </defs>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          @for (cat of insights().dinerCategories; track cat.id) {
+            <div class="p-3.5 rounded-xl bg-[#FAF8F5] border border-stone-200/70 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="w-7 h-7 rounded-lg bg-white border border-stone-200 flex items-center justify-center text-stone-700 shrink-0" aria-hidden="true">
+                    @switch (cat.icon) {
+                      @case ('food') { 🍽 }
+                      @case ('service') { ⏱ }
+                      @case ('value') { 💳 }
+                      @case ('hygiene') { ✨ }
+                      @case ('ambience') { 🪑 }
+                      @case ('portion') { 🥣 }
+                      @case ('dietary') { 🥗 }
+                    }
+                  </span>
+                  <span class="text-xs font-semibold text-stone-900 truncate">{{ cat.label }}</span>
+                </div>
+                <span
+                  class="text-[11px] font-semibold px-2 py-0.5 rounded-md whitespace-nowrap"
+                  [class]="!cat.hasEnoughData
+                    ? 'bg-stone-200/70 text-stone-600'
+                    : cat.scorePct >= 70
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : cat.scorePct >= 45
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-rose-100 text-rose-800'"
+                >
+                  {{ cat.qualitativeLabel }}
+                </span>
+              </div>
 
-          <!-- Horizontal Reference Lines -->
-          <line x1="28" y1="22" x2="266" y2="22" stroke="#E7E5E4" stroke-dasharray="3 3" />
-          <line x1="28" y1="68" x2="266" y2="68" stroke="#E7E5E4" stroke-dasharray="3 3" />
-          <line x1="28" y1="114" x2="266" y2="114" stroke="#E7E5E4" stroke-dasharray="3 3" />
+              @if (cat.hasEnoughData && cat.supportingReviews > 0) {
+                <div class="h-2 w-full rounded-full bg-stone-200 overflow-hidden" [title]="cat.scorePct + '% positive across ' + cat.supportingReviews + ' reviews'">
+                  <div
+                    class="h-full rounded-full transition-all duration-300"
+                    [class]="cat.scorePct >= 70 ? 'bg-emerald-600' : cat.scorePct >= 45 ? 'bg-amber-500' : 'bg-rose-600'"
+                    [style.width.%]="cat.scorePct"
+                  ></div>
+                </div>
+              }
 
-          <text x="4" y="25" class="fill-stone-400 text-[9px] font-mono">5.0</text>
-          <text x="4" y="71" class="fill-stone-400 text-[9px] font-mono">4.4</text>
-          <text x="4" y="117" class="fill-stone-400 text-[9px] font-mono">3.8</text>
-
-          <path [attr.d]="trendAreaPath()" fill="url(#trendGrad)" />
-          <path
-            [attr.d]="trendLinePath()"
-            fill="none"
-            stroke="#C83228"
-            stroke-width="2.25"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-
-          @for (pt of trendPoints(); track pt.day) {
-            <circle [attr.cx]="pt.x" [attr.cy]="pt.y" r="3.5" fill="#FFFFFF" stroke="#C83228" stroke-width="2" />
-            <text [attr.x]="pt.x" y="138" text-anchor="middle" class="fill-stone-500 text-[9px] font-mono">
-              {{ pt.day }}
-            </text>
+              <p class="text-xs text-stone-600 leading-relaxed">{{ cat.summary }}</p>
+              @if (cat.disclaimer) {
+                <p class="text-[11px] text-stone-400">{{ cat.disclaimer }}</p>
+              }
+            </div>
           }
-        </svg>
+        </div>
+      </div>
 
-        <div class="pt-3 border-t border-stone-200/80 flex items-center justify-between text-xs text-stone-600">
-          <span>Dietary clarity index</span>
-          <span class="font-mono font-semibold text-stone-900 tabular-nums">{{ scores().dietaryClarity }}%</span>
+      <!-- B. Rating Distribution & D. Historical Rating Trends -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <!-- Rating Distribution -->
+        <div class="p-5 rounded-2xl bg-white border border-stone-200/80 space-y-3">
+          <div>
+            <h4 class="font-display text-base font-semibold text-stone-900">Rating Distribution</h4>
+            <p class="text-xs text-stone-500">
+              Accessible sample: {{ insights().combinedReviewSampleCount }} reviews
+              @if (restaurant().reviewCount > insights().combinedReviewSampleCount) {
+                <span> (out of {{ restaurant().reviewCount.toLocaleString() }} total external reviews)</span>
+              }
+            </p>
+          </div>
+
+          @if (insights().combinedReviewSampleCount === 0) {
+            <p class="text-sm text-stone-500 py-4">No individual customer reviews accessible yet for a star breakdown.</p>
+          } @else {
+            <div class="space-y-2 pt-1">
+              @for (bar of insights().ratingDistribution; track bar.stars) {
+                <div class="flex items-center gap-3 text-xs">
+                  <span class="font-stats font-semibold text-stone-700 w-8 tabular-nums">{{ bar.stars }}★</span>
+                  <div class="flex-1 h-2.5 rounded-full bg-stone-100 overflow-hidden" [title]="bar.count + ' reviews (' + bar.pct + '%)'">
+                    <div class="h-full rounded-full bg-amber-500 transition-all" [style.width.%]="bar.pct"></div>
+                  </div>
+                  <span class="font-stats text-stone-600 w-14 text-right tabular-nums">{{ bar.count }} ({{ bar.pct }}%)</span>
+                </div>
+              }
+            </div>
+          }
+        </div>
+
+        <!-- Historical Rating Trends -->
+        <div class="p-5 rounded-2xl bg-white border border-stone-200/80 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 class="font-display text-base font-semibold text-stone-900">Historical Rating Trend</h4>
+              <p class="text-xs text-stone-500">Recorded over time in Cloud Firestore</p>
+            </div>
+            <div class="inline-flex rounded-lg bg-stone-100 p-0.5 text-xs">
+              @for (p of periods; track p.id) {
+                <button
+                  type="button"
+                  (click)="selectedPeriod.set(p.id)"
+                  class="px-2.5 py-1 rounded-md font-medium transition-colors"
+                  [class]="selectedPeriod() === p.id ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600 hover:text-stone-900'"
+                >
+                  {{ p.label }}
+                </button>
+              }
+            </div>
+          </div>
+
+          @if (filteredHistory().length < 2) {
+            <div class="py-6 text-center rounded-xl bg-[#FAF8F5] border border-dashed border-stone-200">
+              <p class="text-sm font-medium text-stone-700">Rating history is not available yet</p>
+              <p class="mt-1 text-xs text-stone-500 max-w-xs mx-auto">
+                Historical snapshots build automatically as this venue is tracked over time. Foodie never fabricates past ratings.
+              </p>
+            </div>
+          } @else {
+            <svg viewBox="0 0 280 130" class="w-full h-32 block" role="img" aria-label="Historical rating trend chart">
+              <line x1="28" y1="20" x2="266" y2="20" stroke="#E7E5E4" stroke-dasharray="3 3" />
+              <line x1="28" y1="62" x2="266" y2="62" stroke="#E7E5E4" stroke-dasharray="3 3" />
+              <line x1="28" y1="104" x2="266" y2="104" stroke="#E7E5E4" stroke-dasharray="3 3" />
+              <text x="4" y="24" class="fill-stone-400 text-[9px] font-stats">5.0</text>
+              <text x="4" y="66" class="fill-stone-400 text-[9px] font-stats">4.0</text>
+              <text x="4" y="108" class="fill-stone-400 text-[9px] font-stats">3.0</text>
+              <path [attr.d]="historyLinePath()" fill="none" stroke="#C83228" stroke-width="2.25" stroke-linecap="round" />
+              @for (pt of historyPoints(); track pt.label) {
+                <circle [attr.cx]="pt.x" [attr.cy]="pt.y" r="3.5" fill="#FFFFFF" stroke="#C83228" stroke-width="2">
+                  <title>{{ pt.label }}: {{ pt.rating.toFixed(2) }}★</title>
+                </circle>
+              }
+            </svg>
+          }
+        </div>
+      </div>
+
+      <!-- E, F, G: Appreciated Features, Common Complaints, Popular Dishes -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="p-4 rounded-2xl bg-white border border-stone-200/80 space-y-2.5">
+          <h4 class="font-display text-sm font-semibold text-stone-900">Most Appreciated</h4>
+          @if (insights().appreciatedFeatures.length === 0) {
+            <p class="text-xs text-stone-500">Not enough review text to extract highlights yet.</p>
+          } @else {
+            <ul class="space-y-1.5 text-xs">
+              @for (item of insights().appreciatedFeatures; track item.label) {
+                <li class="flex items-center justify-between gap-2 text-stone-700">
+                  <span>{{ item.label }}</span>
+                  <span class="font-stats font-semibold text-emerald-700 tabular-nums">{{ item.count }}</span>
+                </li>
+              }
+            </ul>
+          }
+        </div>
+
+        <div class="p-4 rounded-2xl bg-white border border-stone-200/80 space-y-2.5">
+          <h4 class="font-display text-sm font-semibold text-stone-900">Common Complaints</h4>
+          @if (insights().commonComplaints.length === 0) {
+            <p class="text-xs text-stone-500">No recurring complaints detected in accessible reviews.</p>
+          } @else {
+            <ul class="space-y-1.5 text-xs">
+              @for (item of insights().commonComplaints; track item.label) {
+                <li class="flex items-center justify-between gap-2 text-stone-700">
+                  <span>{{ item.label }}</span>
+                  <span class="font-stats font-semibold text-rose-700 tabular-nums">{{ item.count }}</span>
+                </li>
+              }
+            </ul>
+          }
+        </div>
+
+        <div class="p-4 rounded-2xl bg-white border border-stone-200/80 space-y-2.5">
+          <h4 class="font-display text-sm font-semibold text-stone-900">Popular Dishes (Review Mentions)</h4>
+          @if (insights().popularDishes.length === 0) {
+            <p class="text-xs text-stone-500">No dish mentions recorded in reviews yet.</p>
+          } @else {
+            <ul class="space-y-2 text-xs">
+              @for (d of insights().popularDishes; track d.dishName) {
+                <li class="flex items-start justify-between gap-2">
+                  <div>
+                    <p class="font-medium text-stone-900">{{ d.dishName }}</p>
+                    <p class="text-[11px] text-stone-400">{{ d.sourceLabel }}</p>
+                  </div>
+                  <span class="font-stats font-semibold text-[#C83228] tabular-nums shrink-0">{{ d.mentions }}×</span>
+                </li>
+              }
+            </ul>
+          }
         </div>
       </div>
     </div>
   `,
 })
-export class RestaurantRadarChartComponent {
-  readonly scores = input.required<DimensionScores>();
-  readonly weeklyTrend = input.required<number[]>();
+export class RestaurantAnalyticsPanelComponent {
+  private readonly analytics = inject(AnalyticsService);
 
-  readonly rings = [0.25, 0.5, 0.75, 1];
-  private readonly cx = 130;
-  private readonly cy = 115;
-  private readonly radius = 72;
+  readonly restaurant = input.required<Restaurant>();
+  readonly communityReviews = input.required<ReviewFeedback[]>();
+  readonly ratingSnapshots = input<RatingSnapshot[]>([]);
 
-  readonly averageScore = computed(() => {
-    const s = this.scores();
-    return Math.round((s.flavor + s.freshness + s.value + s.speed + s.dietaryClarity) / 5);
+  readonly selectedPeriod = signal<'7d' | '30d' | '90d'>('30d');
+  readonly periods = [
+    { id: '7d' as const, label: '7D' },
+    { id: '30d' as const, label: '30D' },
+    { id: '90d' as const, label: '90D' },
+  ];
+
+  readonly insights = computed(() => {
+    const rest = this.restaurant();
+    return this.analytics.analyzeRestaurantReviews(
+      rest,
+      rest.googleReviews ?? [],
+      this.communityReviews()
+    );
   });
 
-  readonly axes = computed(() => {
-    const s = this.scores();
-    const items = [
-      { label: 'Flavor', value: s.flavor },
-      { label: 'Freshness', value: s.freshness },
-      { label: 'Value', value: s.value },
-      { label: 'Speed', value: s.speed },
-      { label: 'Dietary', value: s.dietaryClarity },
-    ];
-    return items.map((item, idx) => {
-      const angle = -Math.PI / 2 + (idx * 2 * Math.PI) / 5;
-      const ratio = Math.max(0.2, Math.min(1, item.value / 100));
+  readonly filteredHistory = computed(() =>
+    this.analytics.filterSnapshotsByPeriod(this.ratingSnapshots(), this.selectedPeriod())
+  );
+
+  readonly historyPoints = computed(() => {
+    const rows = this.filteredHistory();
+    return rows.map((r, i) => {
+      const x = 36 + (i / Math.max(1, rows.length - 1)) * 224;
+      const clamped = Math.max(3.0, Math.min(5.0, r.rating));
+      const y = 104 - ((clamped - 3.0) / 2.0) * 84;
       return {
-        ...item,
-        outerX: this.cx + Math.cos(angle) * this.radius,
-        outerY: this.cy + Math.sin(angle) * this.radius,
-        valueX: this.cx + Math.cos(angle) * this.radius * ratio,
-        valueY: this.cy + Math.sin(angle) * this.radius * ratio,
-        labelX: this.cx + Math.cos(angle) * (this.radius + 22),
-        labelY: this.cy + Math.sin(angle) * (this.radius + 20),
+        x: Number(x.toFixed(1)),
+        y: Number(y.toFixed(1)),
+        rating: r.rating,
+        label: new Date(r.recordedAtMs).toLocaleDateString(),
       };
     });
   });
 
-  readonly dataPolygon = computed(() =>
-    this.axes()
-      .map((a) => `${a.valueX.toFixed(1)},${a.valueY.toFixed(1)}`)
-      .join(' ')
-  );
-
-  pentagonPoints(scale: number): string {
-    return Array.from({ length: 5 }, (_, idx) => {
-      const angle = -Math.PI / 2 + (idx * 2 * Math.PI) / 5;
-      const x = this.cx + Math.cos(angle) * this.radius * scale;
-      const y = this.cy + Math.sin(angle) * this.radius * scale;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(' ');
-  }
-
-  readonly trendPoints = computed(() => {
-    const raw = this.weeklyTrend();
-    const vals = raw.length > 0 ? raw : [4.4, 4.5, 4.5, 4.6, 4.6, 4.7, 4.7];
-    const days = ['D-6', 'D-5', 'D-4', 'D-3', 'D-2', 'D-1', 'Today'];
-    return vals.map((v, i) => {
-      const x = 36 + (i / Math.max(1, vals.length - 1)) * 224;
-      const clamped = Math.max(3.8, Math.min(5.0, v));
-      const y = 114 - ((clamped - 3.8) / 1.2) * 92;
-      return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), val: v, day: days[i] ?? `D${i + 1}` };
-    });
-  });
-
-  readonly latestTrend = computed(() => {
-    const vals = this.weeklyTrend();
-    return vals.length ? vals[vals.length - 1].toFixed(2) : '4.50';
-  });
-
-  readonly trendLinePath = computed(() =>
-    this.trendPoints()
+  readonly historyLinePath = computed(() =>
+    this.historyPoints()
       .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
       .join(' ')
   );
 
-  readonly trendAreaPath = computed(() => {
-    const pts = this.trendPoints();
-    if (pts.length === 0) return '';
-    const line = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
-    return `${line} L ${pts[pts.length - 1].x} 114 L ${pts[0].x} 114 Z`;
+  readonly sourceLabel = computed(() => {
+    switch (this.restaurant().source) {
+      case 'google_places':
+        return 'Google Places';
+      case 'openstreetmap':
+        return 'OpenStreetMap & Foodie';
+      default:
+        return 'Verified Records';
+    }
   });
+
+  formatTimestamp(iso: string): string {
+    try {
+      return new Date(iso).toLocaleString();
+    } catch {
+      return iso;
+    }
+  }
 }
 
 @Component({
@@ -228,49 +358,57 @@ export class RestaurantRadarChartComponent {
   standalone: true,
   template: `
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <!-- Cuisine Volume & Sentiment Distribution -->
+      <!-- Discovered Nearby Cuisine Distribution -->
       <div class="lg:col-span-7 p-6 rounded-2xl bg-white border border-stone-200/80">
         <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div>
-            <p class="text-xs font-medium text-stone-500">Cloud Dataset Telemetry</p>
+            <p class="text-xs font-medium text-stone-500">Live Area Summary</p>
             <h3 class="font-display text-xl font-semibold text-stone-900">
-              Reviews &amp; Sentiment by Cuisine
+              Nearby Venues by Cuisine
             </h3>
           </div>
-          <span class="font-mono text-xs text-stone-600 tabular-nums">
-            {{ totalReviewsCount().toLocaleString() }} total reviews analyzed
+          <span class="font-stats text-xs text-stone-600 tabular-nums">
+            {{ restaurants().length }} discovered · {{ totalReviewsCount().toLocaleString() }} provider reviews
           </span>
         </div>
 
-        <div class="space-y-3.5">
-          @for (row of cuisineStats(); track row.cuisine) {
-            <div class="group">
-              <div class="flex items-center justify-between text-xs mb-1.5">
-                <span class="font-medium text-stone-800">{{ row.cuisine }}</span>
-                <span class="font-mono text-stone-600 tabular-nums">
-                  {{ row.reviews.toLocaleString() }} reviews · {{ row.avgRating.toFixed(2) }}★ · {{ row.sentiment }}% positive
-                </span>
+        @if (cuisineStats().length === 0) {
+          <p class="text-sm text-stone-500 py-6">Discover nearby restaurants above to view cuisine statistics.</p>
+        } @else {
+          <div class="space-y-3.5">
+            @for (row of cuisineStats(); track row.cuisine) {
+              <div>
+                <div class="flex items-center justify-between text-xs mb-1.5 gap-2">
+                  <span class="font-medium text-stone-800">{{ row.cuisine }} ({{ row.venueCount }})</span>
+                  <span class="font-stats text-stone-600 tabular-nums">
+                    @if (row.avgRating != null) {
+                      {{ row.avgRating.toFixed(2) }}★ · {{ row.reviews.toLocaleString() }} reviews
+                    } @else {
+                      No provider rating yet
+                    }
+                  </span>
+                </div>
+                <div class="h-2.5 w-full rounded-full bg-stone-100 overflow-hidden" [title]="row.venueCount + ' nearby venues'">
+                  <div
+                    class="h-full rounded-full bg-[#C83228] transition-all duration-300"
+                    [style.width.%]="row.barPct"
+                  ></div>
+                </div>
               </div>
-              <div class="h-2.5 w-full rounded-full bg-stone-100 overflow-hidden">
-                <div
-                  class="h-full rounded-full bg-[#C83228] transition-all duration-300"
-                  [style.width.%]="row.barPct"
-                ></div>
-              </div>
-            </div>
-          }
-        </div>
+            }
+          </div>
+        }
       </div>
 
-      <!-- Adaptive ML Model Feature Weights -->
+      <!-- Transparent Scoring Weights -->
       <div class="lg:col-span-5 p-6 rounded-2xl bg-white border border-stone-200/80 flex flex-col justify-between">
         <div>
-          <p class="text-xs font-medium text-stone-500">Continuous Preference Training</p>
+          <p class="text-xs font-medium text-stone-500">Explainable Weighted Algorithm</p>
           <h3 class="font-display text-xl font-semibold text-stone-900">
-            Personal Recommendation Weights
+            Your Ranking Preference Weights
           </h3>
           <p class="mt-1.5 text-xs text-stone-600 leading-relaxed">
-            Every rating and helpful vote updates these model weights in Cloud Firestore to refine your nearby rankings.
+            Foodie ranks nearby restaurants using these transparent preference weights stored in Cloud Firestore, adjusted slightly each time you submit a review.
           </p>
         </div>
 
@@ -279,7 +417,7 @@ export class RestaurantRadarChartComponent {
             <div>
               <div class="flex items-center justify-between text-xs mb-1">
                 <span class="font-medium text-stone-800">{{ w.label }}</span>
-                <span class="font-mono font-semibold text-stone-900 tabular-nums">{{ w.pct }}%</span>
+                <span class="font-stats font-semibold text-stone-900 tabular-nums">{{ w.pct }}%</span>
               </div>
               <div class="h-2 w-full rounded-full bg-stone-100 overflow-hidden">
                 <div
@@ -293,8 +431,8 @@ export class RestaurantRadarChartComponent {
         </div>
 
         <div class="pt-4 border-t border-stone-200/80 flex items-center justify-between text-xs text-stone-600">
-          <span>Your feedback updates</span>
-          <span class="font-mono font-semibold text-stone-900 tabular-nums">{{ feedbackCount() }} submissions</span>
+          <span>Your submitted reviews</span>
+          <span class="font-stats font-semibold text-stone-900 tabular-nums">{{ feedbackCount() }}</span>
         </div>
       </div>
     </div>
@@ -310,28 +448,30 @@ export class CuisineAnalyticsChartComponent {
   );
 
   readonly cuisineStats = computed(() => {
-    const map = new Map<string, { reviews: number; ratingSum: number; sentimentSum: number; count: number }>();
+    const map = new Map<string, { reviews: number; ratingSum: number; ratedCount: number; venueCount: number }>();
     for (const r of this.restaurants()) {
-      const prev = map.get(r.cuisine) ?? { reviews: 0, ratingSum: 0, sentimentSum: 0, count: 0 };
+      const prev = map.get(r.cuisine) ?? { reviews: 0, ratingSum: 0, ratedCount: 0, venueCount: 0 };
+      const hasRating = typeof r.rating === 'number' && r.rating > 0;
       map.set(r.cuisine, {
         reviews: prev.reviews + r.reviewCount,
-        ratingSum: prev.ratingSum + r.rating,
-        sentimentSum: prev.sentimentSum + r.sentimentScore,
-        count: prev.count + 1,
+        ratingSum: prev.ratingSum + (hasRating ? r.rating! : 0),
+        ratedCount: prev.ratedCount + (hasRating ? 1 : 0),
+        venueCount: prev.venueCount + 1,
       });
     }
     const rows = Array.from(map.entries()).map(([cuisine, s]) => ({
       cuisine,
+      venueCount: s.venueCount,
       reviews: s.reviews,
-      avgRating: s.ratingSum / Math.max(1, s.count),
-      sentiment: Math.round(s.sentimentSum / Math.max(1, s.count)),
+      avgRating: s.ratedCount > 0 ? s.ratingSum / s.ratedCount : null,
     }));
-    const maxReviews = Math.max(1, ...rows.map((r) => r.reviews));
+    const maxVenues = Math.max(1, ...rows.map((r) => r.venueCount));
     return rows
-      .sort((a, b) => b.reviews - a.reviews)
+      .sort((a, b) => b.venueCount - a.venueCount)
+      .slice(0, 8)
       .map((r) => ({
         ...r,
-        barPct: Math.max(14, Math.round((r.reviews / maxReviews) * 100)),
+        barPct: Math.max(14, Math.round((r.venueCount / maxVenues) * 100)),
       }));
   });
 
@@ -341,8 +481,8 @@ export class CuisineAnalyticsChartComponent {
       { label: 'Cuisine Affinity', value: w.cuisineWeight, colorClass: 'bg-[#C83228]' },
       { label: 'Dietary Match', value: w.dietaryWeight, colorClass: 'bg-emerald-600' },
       { label: 'Distance Proximity', value: w.distanceWeight, colorClass: 'bg-amber-600' },
-      { label: 'Review Quality', value: w.ratingWeight, colorClass: 'bg-stone-800' },
-      { label: 'Price Value Fit', value: w.valueWeight, colorClass: 'bg-stone-500' },
+      { label: 'Customer Rating', value: w.ratingWeight, colorClass: 'bg-stone-800' },
+      { label: 'Budget Fit', value: w.valueWeight, colorClass: 'bg-stone-500' },
     ];
     return rows.map((r) => ({
       ...r,

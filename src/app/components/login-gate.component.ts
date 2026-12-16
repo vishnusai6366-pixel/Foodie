@@ -1,6 +1,6 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { IMAGE_ASSET_MAP } from '../data/migrated-catalog';
+import { HERO_BANNER_IMAGE } from '../data/migrated-catalog';
 import { FoodieStoreService } from '../services/foodie-store.service';
 
 @Component({
@@ -30,13 +30,13 @@ import { FoodieStoreService } from '../services/foodie-store.service';
             />
             <div class="absolute inset-0 bg-gradient-to-t from-stone-950/80 via-stone-950/30 to-transparent flex flex-col justify-end p-6 sm:p-10 text-white">
               <p class="text-xs font-medium tracking-wide text-stone-200 mb-2">
-                112+ Restaurants · 10,450+ Training Reviews · Live Daily Menus
+                Live Discovery · Authentic Reviews · Verified Menus
               </p>
               <h1 class="font-display text-3xl sm:text-4xl font-semibold leading-tight max-w-md mb-3">
-                Fresh daily menus near you, ranked to your taste.
+                Discover nearby restaurants tailored to your taste.
               </h1>
               <p class="text-sm text-stone-200 max-w-md leading-relaxed">
-                Sign in to unlock nearby restaurant discovery, dietary-aware AI dish recommendations, per-restaurant analytics, and direct Google Maps navigation.
+                Sign in to explore genuine nearby restaurants, international currency formatting, customer-driven insights, and grounded Gemini AI recommendations.
               </p>
             </div>
           </div>
@@ -308,7 +308,7 @@ import { FoodieStoreService } from '../services/foodie-store.service';
 })
 export class LoginGateComponent {
   readonly store = inject(FoodieStoreService);
-  readonly heroImage = IMAGE_ASSET_MAP['hero_table'];
+  readonly heroImage = HERO_BANNER_IMAGE;
 
   readonly mode = signal<'login' | 'register' | 'reset'>('login');
   readonly showPassword = signal(false);

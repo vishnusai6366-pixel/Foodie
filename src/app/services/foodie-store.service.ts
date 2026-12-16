@@ -16,8 +16,10 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -38,14 +40,20 @@ import type {
   AiRestaurantAnalysis,
   CurrencyProfile,
   DailyDish,
+  MatchFeedbackChoice,
   PriceTier,
+  RatingSnapshot,
   Restaurant,
   ReviewFeedback,
   ScoredRestaurant,
   SpiceLevel,
   UserProfile,
 } from '../models/restaurant.models';
-import { getCurrencyForCountry } from '../utils/currency.util';
+import {
+  convertAmountWithRates,
+  formatIsoPrice,
+  getCurrencyForCountry,
+} from '../utils/currency.util';
 import { RecommendationService } from './recommendation.service';
 
 @Injectable({ providedIn: 'root' })
@@ -57,6 +65,7 @@ export class FoodieStoreService {
   readonly authReady = signal(false);
   readonly currentUser = signal<User | null>(null);
   readonly userProfile = signal<UserProfile | null>(null);
+  readonly isAdminUser = signal(false);
 
   readonly nearbyRestaurants = signal<Restaurant[]>([]);
   readonly firestoreOverrides = signal<Map<string, Restaurant>>(new Map());
@@ -66,16 +75,23 @@ export class FoodieStoreService {
   readonly loadingPlaces = signal(false);
   readonly placesError = signal<string | null>(null);
   readonly placesSource = signal<string>('live');
+  readonly placesProviderStatus = signal<string>('');
+  readonly lastPlacesUpdatedAt = signal<string | null>(null);
   readonly dataReady = signal(false);
   readonly syncError = signal<string | null>(null);
 
-  // Location, Radius (starting at 10 m) & Currency
+  // Location, Radius & Currency
   readonly activeHubId = signal<string>('blr');
   readonly userLat = signal<number>(CITY_HUBS[0].lat);
   readonly userLng = signal<number>(CITY_HUBS[0].lng);
   readonly locationLabel = signal<string>('Bengaluru, India');
   readonly usingLiveGps = signal<boolean>(false);
   readonly currency = signal<CurrencyProfile>(getCurrencyForCountry('IN', 'India'));
+  readonly displayCurrencyCode = signal<string>('LOCAL');
+  readonly fxRates = signal<Record<string, number> | null>(null);
+  readonly fxUpdatedAt = signal<string | null>(null);
+  readonly fxError = signal<string | null>(null);
+
   readonly minDistanceMeters = signal<number>(10);
   readonly maxDistanceMeters = signal<number>(5000);
 
@@ -86,11 +102,13 @@ export class FoodieStoreService {
 
   readonly mapsApiKey = signal<string>('');
   readonly mapsConfigured = signal<boolean>(false);
-  readonly geminiConfigured = signal<boolean>(true);
+  readonly geminiConfigured = signal<boolean>(false);
+  readonly geminiModel = signal<string>('gemini-4-hydrogen');
 
   private unsubRestaurants: (() => void) | null = null;
   private unsubReviews: (() => void) | null = null;
   private unsubAuth: (() => void) | null = null;
+  private periodicRefreshHandle: ReturnType<typeof setInterval> | null = null;
 
   readonly isSignedIn = computed(() => Boolean(this.currentUser()));
   readonly isEmailVerified = computed(() => Boolean(this.currentUser()?.emailVerified));
@@ -101,26 +119,26 @@ export class FoodieStoreService {
     return this.nearbyRestaurants().map((r) => {
       const ov = overrides.get(r.id);
       if (!ov) return r;
+      const mergedMenu = Array.isArray(ov.dailyMenu) && ov.dailyMenu.length > 0 ? ov.dailyMenu : r.dailyMenu;
+      const hasMenu = mergedMenu.length > 0;
       return {
         ...r,
-        dailyMenu: ov.dailyMenu,
-        dietaryOptions: ov.dietaryOptions,
-        avgPrice: ov.avgPrice,
-        rating: ov.rating,
-        reviewCount: ov.reviewCount,
-        sentimentScore: ov.sentimentScore,
-        dimensionScores: ov.dimensionScores,
-        weeklyTrend: ov.weeklyTrend,
+        ownerId: ov.ownerId || r.ownerId,
+        dailyMenu: mergedMenu,
+        hasVerifiedMenu: hasMenu ? (ov.hasVerifiedMenu ?? true) : false,
+        menuType: hasMenu ? (ov.menuType ?? 'regular') : 'unavailable',
+        menuSource: hasMenu ? (ov.menuSource ?? 'owner') : 'none',
+        menuUpdatedAt: ov.menuUpdatedAt ?? r.menuUpdatedAt,
+        dietaryOptions: ov.dietaryOptions?.length ? ov.dietaryOptions : r.dietaryOptions,
+        avgPrice: ov.avgPrice ?? r.avgPrice,
+        rating: ov.rating ?? r.rating,
+        reviewCount: Math.max(r.reviewCount, ov.reviewCount ?? 0),
+        hasVerifiedRating: ov.hasVerifiedRating ?? r.hasVerifiedRating,
       };
     });
   });
 
-  readonly totalMigratedReviews = computed(() => {
-    const venueSum = this.restaurants().reduce((sum, r) => sum + r.reviewCount, 0);
-    return venueSum + this.liveReviews().length;
-  });
-
-  readonly reviewBatches = signal<Array<{ id: string; batchIndex: number; reviewCount: number; avgRating: number; sampleReviews: Array<{ restaurantName: string; comment: string }> }>>([]);
+  readonly totalCommunityReviews = computed(() => this.liveReviews().length);
 
   readonly rankedRestaurants = computed<ScoredRestaurant[]>(() => {
     const profile: UserProfile = this.userProfile() ?? {
@@ -140,8 +158,15 @@ export class FoodieStoreService {
     const dietaryFilter = this.selectedDietary();
 
     const filtered = this.restaurants().filter((r) => {
-      if (cuisineFilter !== 'All' && r.cuisine !== cuisineFilter) return false;
-      if (dietaryFilter !== 'All' && !r.dietaryOptions.includes(dietaryFilter)) return false;
+      if (cuisineFilter !== 'All' && !r.cuisine.toLowerCase().includes(cuisineFilter.toLowerCase())) {
+        return false;
+      }
+      if (
+        dietaryFilter !== 'All' &&
+        !r.dietaryOptions.some((opt) => opt.toLowerCase().includes(dietaryFilter.toLowerCase()))
+      ) {
+        return false;
+      }
       if (q) {
         const hay = `${r.name} ${r.cuisine} ${r.neighborhood} ${r.address} ${r.dailyMenu.map((d) => d.name).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -155,17 +180,104 @@ export class FoodieStoreService {
       this.userLng(),
       profile,
       this.sortMode(),
-      this.currency()
+      this.currency(),
+      this.liveReviews()
     );
   });
 
   constructor() {
     if (isPlatformBrowser(this.platformId)) {
-      this.loadRuntimeConfig();
+      void this.loadRuntimeConfig();
       this.initAuthObserver();
+      this.periodicRefreshHandle = setInterval(() => {
+        if (this.isSignedIn() && this.isEmailVerified() && !this.loadingPlaces()) {
+          void this.loadNearbyPlaces(this.userLat(), this.userLng(), true);
+        }
+      }, 5 * 60 * 1000);
       this.destroyRef.onDestroy(() => {
         this.teardownListeners();
+        if (this.periodicRefreshHandle) {
+          clearInterval(this.periodicRefreshHandle);
+          this.periodicRefreshHandle = null;
+        }
       });
+    }
+  }
+
+  canEditRestaurantMenu(restaurant: Restaurant): boolean {
+    const user = this.currentUser();
+    if (!user || !user.emailVerified) return false;
+    if (this.isAdminUser()) return true;
+    return restaurant.ownerId === user.uid && restaurant.ownerId !== 'system_places' && restaurant.ownerId !== 'system_osm';
+  }
+
+  formatDisplayPrice(
+    amount: number | null | undefined,
+    sourceCurrencyCode?: string
+  ): { text: string; convertedNote: string | null } {
+    if (amount == null || !Number.isFinite(amount)) {
+      return { text: 'Price unavailable', convertedNote: null };
+    }
+    const baseCode = (sourceCurrencyCode || this.currency().currencyCode || 'USD').toUpperCase();
+    const prefCode = this.displayCurrencyCode();
+    if (!prefCode || prefCode === 'LOCAL' || prefCode === baseCode) {
+      return {
+        text: formatIsoPrice(amount, baseCode),
+        convertedNote: null,
+      };
+    }
+
+    const res = convertAmountWithRates(amount, baseCode, prefCode, this.fxRates());
+    if (!res.converted) {
+      return {
+        text: formatIsoPrice(amount, baseCode),
+        convertedNote: null,
+      };
+    }
+    return {
+      text: formatIsoPrice(res.amount, res.currencyCode),
+      convertedNote: `Converted from ${formatIsoPrice(amount, baseCode)}`,
+    };
+  }
+
+  async setDisplayCurrency(code: string): Promise<void> {
+    this.displayCurrencyCode.set(code);
+    if (code !== 'LOCAL' && !this.fxRates()) {
+      await this.loadExchangeRates();
+    }
+    const user = this.currentUser();
+    const profile = this.userProfile();
+    if (user && profile) {
+      try {
+        await updateDoc(doc(db, 'users', user.uid), {
+          preferredCurrencyCode: code,
+          updatedAt: serverTimestamp(),
+        });
+        this.userProfile.set({ ...profile, preferredCurrencyCode: code });
+      } catch {
+        // Non-blocking preference update
+      }
+    }
+  }
+
+  async loadExchangeRates(): Promise<void> {
+    this.fxError.set(null);
+    try {
+      const res = await fetch('/api/currency/rates');
+      const data = (await res.json()) as {
+        available?: boolean;
+        rates?: Record<string, number>;
+        updatedAt?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.available || !data.rates) {
+        this.fxError.set(data.error || 'Exchange rates currently unavailable.');
+        return;
+      }
+      this.fxRates.set(data.rates);
+      this.fxUpdatedAt.set(data.updatedAt ?? null);
+    } catch {
+      this.fxError.set('Unable to reach exchange rate service.');
     }
   }
 
@@ -177,10 +289,14 @@ export class FoodieStoreService {
           mapsApiKeyConfigured?: boolean;
           mapsApiKey?: string;
           geminiConfigured?: boolean;
+          geminiModel?: string;
         };
         this.mapsConfigured.set(Boolean(cfg.mapsApiKeyConfigured));
         this.mapsApiKey.set(cfg.mapsApiKey ?? '');
-        this.geminiConfigured.set(cfg.geminiConfigured !== false);
+        this.geminiConfigured.set(Boolean(cfg.geminiConfigured));
+        if (cfg.geminiModel) {
+          this.geminiModel.set(cfg.geminiModel);
+        }
       }
     } catch {
       // Non-blocking config check
@@ -222,12 +338,27 @@ export class FoodieStoreService {
       if (user && user.emailVerified) {
         await this.ensureVerifiedTokenClaim(user);
         await testFirestoreConnection();
+        await this.checkAdminStatus(user);
         await this.bootstrapCloudWorkspace(user);
       } else {
         this.teardownDataListeners();
         this.userProfile.set(null);
+        this.isAdminUser.set(false);
       }
     });
+  }
+
+  private async checkAdminStatus(user: User): Promise<void> {
+    if ((user.email || '').toLowerCase() === 'vishnusai6366@gmail.com') {
+      this.isAdminUser.set(true);
+      return;
+    }
+    try {
+      const snap = await getDoc(doc(db, 'admins', user.uid));
+      this.isAdminUser.set(snap.exists());
+    } catch {
+      this.isAdminUser.set(false);
+    }
   }
 
   async refreshAuthUser(): Promise<boolean> {
@@ -239,6 +370,7 @@ export class FoodieStoreService {
     }
     this.currentUser.set(refreshed);
     if (refreshed && refreshed.emailVerified) {
+      await this.checkAdminStatus(refreshed);
       await this.bootstrapCloudWorkspace(refreshed);
       return true;
     }
@@ -252,7 +384,6 @@ export class FoodieStoreService {
       this.attachLiveListeners();
       await this.ensureUserProfile(user);
 
-      // Auto-detect browser GPS immediately if user already granted permission
       let usedAutoGps = false;
       if (isPlatformBrowser(this.platformId) && navigator.permissions && navigator.geolocation) {
         try {
@@ -286,7 +417,7 @@ export class FoodieStoreService {
     }
     await this.ensureVerifiedTokenClaim(user, true);
     await this.bootstrapCloudWorkspace(user);
-    await this.loadNearbyPlaces(this.userLat(), this.userLng());
+    await this.loadNearbyPlaces(this.userLat(), this.userLng(), true);
   }
 
   private async ensureUserProfile(user: User): Promise<void> {
@@ -301,7 +432,12 @@ export class FoodieStoreService {
     }
 
     if (existingSnap.exists()) {
-      this.userProfile.set(existingSnap.data() as UserProfile);
+      const data = existingSnap.data() as UserProfile;
+      this.userProfile.set(data);
+      if (data.preferredCurrencyCode && data.preferredCurrencyCode !== 'LOCAL') {
+        this.displayCurrencyCode.set(data.preferredCurrencyCode);
+        void this.loadExchangeRates();
+      }
       return;
     }
 
@@ -313,6 +449,7 @@ export class FoodieStoreService {
       dietaryTags: ['Vegetarian', 'High-Protein'],
       budgetTier: '$$',
       spiceTolerance: 'medium',
+      preferredCurrencyCode: 'LOCAL',
       modelWeights: this.recommender.defaultWeights,
       feedbackCount: 0,
       createdAt: serverTimestamp(),
@@ -374,7 +511,7 @@ export class FoodieStoreService {
     const revQuery = query(
       collection(db, 'reviews'),
       where('isPublished', '==', true),
-      limit(60)
+      limit(80)
     );
     this.unsubReviews = onSnapshot(
       revQuery,
@@ -445,7 +582,7 @@ export class FoodieStoreService {
   }
 
   // --- Real Nearby Places, Geocoding & Radius Controls ---
-  async loadNearbyPlaces(lat: number, lng: number): Promise<void> {
+  async loadNearbyPlaces(lat: number, lng: number, forceRefresh = false): Promise<void> {
     this.loadingPlaces.set(true);
     this.placesError.set(null);
     try {
@@ -454,10 +591,13 @@ export class FoodieStoreService {
         lng,
         minDistanceMeters: this.minDistanceMeters(),
         maxDistanceMeters: this.maxDistanceMeters(),
+        forceRefresh,
       });
       let data: {
         error?: string;
         source?: string;
+        providerStatus?: string;
+        fetchedAt?: string;
         geo?: {
           label?: string;
           countryCode?: string;
@@ -487,6 +627,8 @@ export class FoodieStoreService {
       }
 
       this.placesSource.set(data.source || 'live');
+      this.placesProviderStatus.set(data.providerStatus || '');
+      this.lastPlacesUpdatedAt.set(data.fetchedAt || new Date().toISOString());
       this.groundedLinks.set(data.groundedPlaces ?? []);
       this.nearbyRestaurants.set(data.restaurants ?? []);
       this.dataReady.set(true);
@@ -585,8 +727,52 @@ export class FoodieStoreService {
     });
   }
 
+  // --- Historical Rating Snapshots (Genuine Over-Time Collection) ---
+  async loadRatingHistory(restaurant: Restaurant): Promise<RatingSnapshot[]> {
+    const restId = restaurant.id;
+    const histRef = collection(db, 'restaurants', restId, 'ratingHistory');
+    try {
+      const q = query(histRef, orderBy('recordedAtMs', 'asc'), limit(90));
+      const snap = await getDocs(q);
+      const rows = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<RatingSnapshot, 'id'>),
+      }));
+
+      // Record today's genuine snapshot if a verified rating exists and today isn't recorded yet
+      if (
+        this.firestoreOverrides().has(restId) &&
+        typeof restaurant.rating === 'number' &&
+        restaurant.rating > 0
+      ) {
+        const dayKey = `day_${new Date().toISOString().slice(0, 10).replace(/-/g, '_')}`;
+        const alreadyToday = rows.some((r) => r.id === dayKey);
+        if (!alreadyToday) {
+          const payload: Omit<RatingSnapshot, 'id'> = {
+            rating: restaurant.rating,
+            reviewCount: restaurant.reviewCount,
+            recordedAtMs: Date.now(),
+            source: restaurant.source || 'firestore',
+            createdAt: serverTimestamp(),
+          };
+          await setDoc(doc(db, 'restaurants', restId, 'ratingHistory', dayKey), payload).catch(() => {});
+          rows.push({ id: dayKey, ...payload });
+        }
+      }
+      return rows;
+    } catch {
+      return [];
+    }
+  }
+
   // --- Canonical Firestore Serialization for Discovered Places ---
-  private buildCanonicalFirestoreRestaurant(r: Restaurant, ownerUid: string) {
+  private buildCanonicalFirestoreRestaurant(r: Restaurant, ownerUid: string, includeMenu: boolean) {
+    const cleanMenu = includeMenu ? r.dailyMenu.slice(0, 12) : [];
+    const safeAvgPrice =
+      typeof r.avgPrice === 'number' && Number.isFinite(r.avgPrice)
+        ? Math.max(1, Math.min(100000, Math.round(r.avgPrice * 100) / 100))
+        : null;
+
     return {
       id: r.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120),
       name: r.name.slice(0, 118),
@@ -595,18 +781,17 @@ export class FoodieStoreService {
       address: r.address.slice(0, 198),
       lat: Number(r.lat),
       lng: Number(r.lng),
-      priceTier: r.priceTier,
-      avgPrice: Math.max(1, Math.min(100000, Math.round(r.avgPrice))),
-      rating: Math.max(0, Math.min(5, Number(r.rating))),
+      priceTier: r.priceTier ?? null,
+      avgPrice: safeAvgPrice,
+      rating: typeof r.rating === 'number' ? Math.max(0, Math.min(5, Number(r.rating))) : null,
       reviewCount: Math.max(0, Math.round(r.reviewCount)),
-      sentimentScore: Math.max(0, Math.min(100, Math.round(r.sentimentScore))),
-      prepMinutes: Math.max(1, Math.min(180, Math.round(r.prepMinutes))),
-      spiceLevel: r.spiceLevel,
+      hasVerifiedRating: Boolean(r.hasVerifiedRating),
+      hasVerifiedMenu: cleanMenu.length > 0,
+      menuType: cleanMenu.length > 0 ? (r.menuType ?? 'regular') : 'unavailable',
+      menuSource: cleanMenu.length > 0 ? (r.menuSource ?? 'owner') : 'none',
       dietaryOptions: r.dietaryOptions.slice(0, 10),
-      dailyMenu: r.dailyMenu.slice(0, 12),
-      dimensionScores: r.dimensionScores,
-      weeklyTrend: r.weeklyTrend.slice(0, 7),
-      imageKey: r.imageKey.slice(0, 78),
+      dailyMenu: cleanMenu,
+      currencyCode: r.currencyCode || this.currency().currencyCode,
       isActive: true,
       ownerId: ownerUid,
       menuUpdatedAt: serverTimestamp(),
@@ -615,11 +800,15 @@ export class FoodieStoreService {
     };
   }
 
-  private async ensureRestaurantPersistedInFirestore(restaurant: Restaurant, uid: string): Promise<void> {
+  private async ensureRestaurantPersistedInFirestore(
+    restaurant: Restaurant,
+    uid: string,
+    includeMenu = false
+  ): Promise<void> {
     if (this.firestoreOverrides().has(restaurant.id)) {
       return;
     }
-    const payload = this.buildCanonicalFirestoreRestaurant(restaurant, uid);
+    const payload = this.buildCanonicalFirestoreRestaurant(restaurant, uid, includeMenu);
     try {
       await setDoc(doc(db, 'restaurants', payload.id), payload);
     } catch (error) {
@@ -627,7 +816,7 @@ export class FoodieStoreService {
     }
   }
 
-  // --- User Preferences & Continuous Learning ---
+  // --- User Preferences & Adaptive Scoring Weights ---
   async saveUserPreferences(prefs: {
     preferredCuisines: string[];
     dietaryTags: string[];
@@ -645,6 +834,7 @@ export class FoodieStoreService {
       dietaryTags: prefs.dietaryTags.slice(0, 8),
       budgetTier: prefs.budgetTier,
       spiceTolerance: prefs.spiceTolerance,
+      preferredCurrencyCode: current.preferredCurrencyCode ?? this.displayCurrencyCode(),
       modelWeights: current.modelWeights,
       feedbackCount: current.feedbackCount,
       updatedAt: serverTimestamp(),
@@ -664,31 +854,45 @@ export class FoodieStoreService {
   async submitFeedback(params: {
     restaurant: Restaurant;
     dishName: string;
+    isUserSubmittedDish: boolean;
     rating: number;
-    helpfulVote: 'up' | 'down';
+    tasteRating: number;
+    portionRating: number;
+    valueRating: number;
+    matchSentiment: MatchFeedbackChoice;
     comment: string;
     dietaryMatch: string;
   }): Promise<void> {
     const user = this.currentUser();
     const profile = this.userProfile();
-    if (!user || !profile) throw new Error('Sign in required to submit feedback.');
+    if (!user || !profile) throw new Error('Sign in required to submit review.');
 
     const restId = params.restaurant.id;
     const alreadyInFirestore = this.firestoreOverrides().has(restId);
 
-    // Ensure the real nearby restaurant exists in Firestore before attaching a review
-    await this.ensureRestaurantPersistedInFirestore(params.restaurant, user.uid);
+    // Ensure the real nearby restaurant anchor exists in Firestore (without fabricating an official menu)
+    await this.ensureRestaurantPersistedInFirestore(params.restaurant, user.uid, false);
+
+    const helpfulVote: 'up' | 'down' =
+      params.matchSentiment === 'not_my_taste' || params.matchSentiment === 'avoid_similar' || params.rating <= 2
+        ? 'down'
+        : 'up';
 
     const reviewPayload: Omit<ReviewFeedback, 'id'> = {
       restaurantId: restId,
       restaurantName: params.restaurant.name.slice(0, 118),
-      dishName: params.dishName.slice(0, 118),
+      dishName: params.dishName.trim().slice(0, 118),
+      isUserSubmittedDish: params.isUserSubmittedDish,
       authorUid: user.uid,
       authorName: profile.displayName.slice(0, 78),
       rating: Math.max(1, Math.min(5, Math.round(params.rating))),
-      helpfulVote: params.helpfulVote,
-      comment: (params.comment.trim() || 'Rated via foodie live recommendation feedback.').slice(0, 590),
-      dietaryMatch: (params.dietaryMatch || 'Matched').slice(0, 58),
+      tasteRating: Math.max(1, Math.min(5, Math.round(params.tasteRating))),
+      portionRating: Math.max(1, Math.min(5, Math.round(params.portionRating))),
+      valueRating: Math.max(1, Math.min(5, Math.round(params.valueRating))),
+      matchSentiment: params.matchSentiment,
+      helpfulVote,
+      comment: params.comment.trim().slice(0, 590),
+      dietaryMatch: (params.dietaryMatch || 'Not specified').slice(0, 58),
       isPublished: true,
       createdAt: serverTimestamp(),
     };
@@ -700,32 +904,19 @@ export class FoodieStoreService {
     }
 
     const prevCount = params.restaurant.reviewCount;
+    const prevRating = params.restaurant.rating ?? 0;
     const newCount = prevCount + 1;
-    const newRating = Number(
-      ((params.restaurant.rating * prevCount + params.rating) / newCount).toFixed(2)
-    );
-    const sentimentDelta = params.helpfulVote === 'up' ? 1 : -1;
-    const newSentiment = Math.max(
-      50,
-      Math.min(99, params.restaurant.sentimentScore + sentimentDelta)
-    );
-    const updatedTrend = [
-      ...params.restaurant.weeklyTrend.slice(1),
-      Number(Math.min(5, Math.max(1, params.rating)).toFixed(2)),
-    ];
-    const updatedDims = {
-      ...params.restaurant.dimensionScores,
-      flavor: Math.min(99, Math.max(50, params.restaurant.dimensionScores.flavor + sentimentDelta)),
-    };
+    const newRating =
+      prevCount > 0 && prevRating > 0
+        ? Number(((prevRating * prevCount + params.rating) / newCount).toFixed(2))
+        : Number(params.rating.toFixed(2));
 
     try {
       if (alreadyInFirestore) {
         await updateDoc(doc(db, 'restaurants', restId), {
           rating: newRating,
           reviewCount: newCount,
-          sentimentScore: newSentiment,
-          dimensionScores: updatedDims,
-          weeklyTrend: updatedTrend,
+          hasVerifiedRating: true,
           updatedAt: serverTimestamp(),
         });
       }
@@ -736,9 +927,7 @@ export class FoodieStoreService {
                 ...r,
                 rating: newRating,
                 reviewCount: newCount,
-                sentimentScore: newSentiment,
-                dimensionScores: updatedDims,
-                weeklyTrend: updatedTrend,
+                hasVerifiedRating: true,
               }
             : r
         )
@@ -747,12 +936,12 @@ export class FoodieStoreService {
       handleFirestoreError(error, OperationType.UPDATE, `restaurants/${restId}`);
     }
 
-    // Retrain user's adaptive ML weights in real time
-    const nextWeights = this.recommender.retrainWeightsFromFeedback(
+    // Update user's personal preference weights in Firestore
+    const nextWeights = this.recommender.updateWeightsFromFeedback(
       profile.modelWeights,
       params.restaurant,
       profile,
-      params.helpfulVote,
+      params.matchSentiment,
       params.rating
     );
     const nextFeedbackCount = (profile.feedbackCount ?? 0) + 1;
@@ -773,23 +962,37 @@ export class FoodieStoreService {
     }
   }
 
-  async syncDailyMenuUpdate(restaurant: Restaurant, updatedMenu: DailyDish[]): Promise<void> {
+  async syncOfficialMenuUpdate(
+    restaurant: Restaurant,
+    updatedMenu: DailyDish[],
+    menuType: 'daily' | 'regular'
+  ): Promise<void> {
     const user = this.currentUser();
-    if (!user) throw new Error('Sign in required to sync menu.');
-
-    const cleanMenu = updatedMenu.slice(0, 12);
-    if (cleanMenu.length === 0) {
-      throw new Error('Daily menu must include at least one dish.');
+    if (!user) throw new Error('Sign in required to update restaurant menu.');
+    if (!this.canEditRestaurantMenu(restaurant)) {
+      throw new Error('Only authorized restaurant owners or administrators can edit official menus.');
     }
-    const dietarySet = new Set<string>();
+
+    const cleanMenu = updatedMenu.slice(0, 12).map((d) => ({
+      ...d,
+      originalPrice: d.originalPrice ?? d.price,
+      currencyCode: d.currencyCode || restaurant.currencyCode || this.currency().currencyCode,
+      source: this.isAdminUser() ? ('admin' as const) : ('owner' as const),
+    }));
+    if (cleanMenu.length === 0) {
+      throw new Error('Menu must include at least one verified dish.');
+    }
+
+    const dietarySet = new Set<string>(restaurant.dietaryOptions);
     for (const d of cleanMenu) {
       for (const t of d.dietaryTags) {
         dietarySet.add(t);
       }
     }
-    const rawAvg = Math.round(cleanMenu.reduce((sum, d) => sum + d.price, 0) / cleanMenu.length);
+    const rawAvg = Math.round((cleanMenu.reduce((sum, d) => sum + d.price, 0) / cleanMenu.length) * 100) / 100;
     const avgPrice = Math.max(1, Math.min(100000, rawAvg));
     const updatedDietary = Array.from(dietarySet).slice(0, 10);
+    const menuSource = this.isAdminUser() ? 'admin' : 'owner';
 
     const alreadyInFirestore = this.firestoreOverrides().has(restaurant.id);
     if (!alreadyInFirestore) {
@@ -797,17 +1000,25 @@ export class FoodieStoreService {
         {
           ...restaurant,
           dailyMenu: cleanMenu,
+          hasVerifiedMenu: true,
+          menuType,
+          menuSource,
           dietaryOptions: updatedDietary,
           avgPrice,
         },
-        user.uid
+        user.uid,
+        true
       );
     } else {
       try {
         await updateDoc(doc(db, 'restaurants', restaurant.id), {
           dailyMenu: cleanMenu,
+          hasVerifiedMenu: true,
+          menuType,
+          menuSource,
           dietaryOptions: updatedDietary,
           avgPrice,
+          currencyCode: restaurant.currencyCode || this.currency().currencyCode,
           menuUpdatedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -822,6 +1033,9 @@ export class FoodieStoreService {
           ? {
               ...r,
               dailyMenu: cleanMenu,
+              hasVerifiedMenu: true,
+              menuType,
+              menuSource,
               dietaryOptions: updatedDietary,
               avgPrice,
             }
@@ -846,30 +1060,68 @@ export class FoodieStoreService {
     });
   }
 
+  async testGeminiConnectivity(): Promise<{ ok: boolean; model: string; message: string }> {
+    const res = await this.authFetch('/api/ai/test', {});
+    const data = (await res.json()) as { ok?: boolean; model?: string; error?: string; responsePreview?: string };
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        model: data.model || this.geminiModel(),
+        message: data.error || `Gemini health check failed (HTTP ${res.status}).`,
+      };
+    }
+    return {
+      ok: true,
+      model: data.model || this.geminiModel(),
+      message: `Connected to ${data.model} (response: ${data.responsePreview}).`,
+    };
+  }
+
   async getAiRecommendations(cravingQuery: string): Promise<AiRecommendationResponse> {
+    const uid = this.currentUser()?.uid;
+    const recentUserReviews = this.liveReviews()
+      .filter((r) => r.authorUid === uid)
+      .slice(0, 8)
+      .map((r) => ({
+        restaurantName: r.restaurantName,
+        dishName: r.dishName,
+        rating: r.rating,
+        matchSentiment: r.matchSentiment,
+      }));
+
     const candidates = this.rankedRestaurants()
-      .slice(0, 10)
+      .slice(0, 12)
       .map((s) => ({
         id: s.restaurant.id,
         name: s.restaurant.name,
         cuisine: s.restaurant.cuisine,
         address: s.restaurant.address,
-        distanceMeters: s.distanceMeters,
-        distanceKm: s.distanceKm,
+        straightLineDistanceMeters: s.distanceMeters,
+        routeDistanceKm: s.routeDistanceKm ?? null,
+        etaMinutes: s.etaMinutes,
         rating: s.restaurant.rating,
         reviewCount: s.restaurant.reviewCount,
         priceTier: s.restaurant.priceTier,
+        avgPrice: s.restaurant.avgPrice,
+        priceRangeLabel: s.restaurant.priceRangeLabel,
+        currencyCode: s.restaurant.currencyCode || this.currency().currencyCode,
         openNow: s.restaurant.openNow ?? null,
+        goodForGroups: s.restaurant.goodForGroups ?? null,
+        goodForChildren: s.restaurant.goodForChildren ?? null,
+        servesVegetarianFood: s.restaurant.servesVegetarianFood ?? null,
         dietaryOptions: s.restaurant.dietaryOptions,
-        dailyMenu: s.restaurant.dailyMenu
+        verifiedMenu: s.restaurant.dailyMenu
           .filter((d) => d.availableToday)
-          .slice(0, 4)
+          .slice(0, 6)
           .map((d) => ({
             name: d.name,
             price: d.price,
-            calories: d.calories,
+            currencyCode: d.currencyCode || s.restaurant.currencyCode || this.currency().currencyCode,
+            calories: d.calories ?? null,
+            proteinGrams: d.proteinGrams ?? null,
             dietaryTags: d.dietaryTags,
           })),
+        reviewHighlights: (s.restaurant.googleReviews ?? []).slice(0, 2).map((rv) => rv.text),
       }));
 
     const res = await this.authFetch('/api/ai/recommend', {
@@ -877,24 +1129,35 @@ export class FoodieStoreService {
       locationLabel: this.locationLabel(),
       currency: this.currency(),
       userProfile: this.userProfile(),
+      recentUserReviews,
       candidates,
     });
-    let data: any = {};
+    let data: Record<string, unknown> = {};
     try {
-      data = await res.json();
+      data = (await res.json()) as Record<string, unknown>;
     } catch {
       data = { error: `AI recommendation service error (${res.status})` };
     }
     if (!res.ok) {
-      throw new Error((data as { error?: string }).error || 'AI recommendation request failed.');
+      throw new Error((data['error'] as string) || 'AI recommendation request failed.');
     }
-    return data as AiRecommendationResponse;
+    return data as unknown as AiRecommendationResponse;
   }
 
   async analyzeRestaurant(restaurant: Restaurant): Promise<AiRestaurantAnalysis> {
-    const recentReviews = this.liveReviews()
+    const uid = this.currentUser()?.uid;
+    const communityReviews = this.liveReviews()
       .filter((r) => r.restaurantId === restaurant.id)
-      .slice(0, 8);
+      .slice(0, 12);
+    const previousUserReviews = this.liveReviews()
+      .filter((r) => r.authorUid === uid)
+      .slice(0, 8)
+      .map((r) => ({
+        restaurantName: r.restaurantName,
+        dishName: r.dishName,
+        rating: r.rating,
+        matchSentiment: r.matchSentiment,
+      }));
 
     const res = await this.authFetch('/api/ai/analyze-restaurant', {
       restaurant: {
@@ -905,30 +1168,36 @@ export class FoodieStoreService {
         address: restaurant.address,
         rating: restaurant.rating,
         reviewCount: restaurant.reviewCount,
-        sentimentScore: restaurant.sentimentScore,
         priceTier: restaurant.priceTier,
         avgPrice: restaurant.avgPrice,
         priceRangeLabel: restaurant.priceRangeLabel,
+        currencyCode: restaurant.currencyCode || this.currency().currencyCode,
         openNow: restaurant.openNow ?? null,
+        openingHours: restaurant.openingHours ?? [],
+        servesVegetarianFood: restaurant.servesVegetarianFood ?? null,
+        goodForGroups: restaurant.goodForGroups ?? null,
+        goodForChildren: restaurant.goodForChildren ?? null,
         editorialSummary: restaurant.editorialSummary,
-        googleReviews: restaurant.googleReviews ?? [],
         dietaryOptions: restaurant.dietaryOptions,
-        dimensionScores: restaurant.dimensionScores,
-        dailyMenu: restaurant.dailyMenu,
+        verifiedMenu: restaurant.dailyMenu,
+        menuType: restaurant.menuType ?? 'unavailable',
+        dataSource: restaurant.source ?? 'unknown',
       },
       currency: this.currency(),
-      recentReviews,
+      googleReviews: restaurant.googleReviews ?? [],
+      communityReviews,
+      previousUserReviews,
       userProfile: this.userProfile(),
     });
-    let data: any = {};
+    let data: Record<string, unknown> = {};
     try {
-      data = await res.json();
+      data = (await res.json()) as Record<string, unknown>;
     } catch {
       data = { error: `AI analysis service error (${res.status})` };
     }
     if (!res.ok) {
-      throw new Error((data as { error?: string }).error || 'AI analysis request failed.');
+      throw new Error((data['error'] as string) || 'AI analysis request failed.');
     }
-    return data as AiRestaurantAnalysis;
+    return data as unknown as AiRestaurantAnalysis;
   }
 }

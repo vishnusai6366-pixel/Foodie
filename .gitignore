@@ -39,6 +39,13 @@ testem.log
 /typings
 __screenshots__/
 
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*service-account*.json
+
 # System files
 .DS_Store
 Thumbs.db
