@@ -2,15 +2,24 @@ import { Injectable } from '@angular/core';
 import type {
   CurrencyProfile,
   DailyDish,
+  MatchFeedbackChoice,
   ModelWeights,
   PriceTier,
   Restaurant,
+  ReviewFeedback,
   ScoredDish,
   ScoredRestaurant,
   UserProfile,
 } from '../models/restaurant.models';
 import { CURRENCY_BY_COUNTRY, formatDistanceLabel } from '../utils/currency.util';
 
+/**
+ * Explainable multi-factor weighted scoring engine with bounded online
+ * preference-weight adaptation.
+ *
+ * NOTE: This is a transparent rule-based / weighted linear scoring model,
+ * NOT a trained deep learning or offline supervised ML model.
+ */
 @Injectable({ providedIn: 'root' })
 export class RecommendationService {
   readonly defaultWeights: ModelWeights = {
@@ -51,36 +60,36 @@ export class RecommendationService {
 
     if (profile.dietaryTags.length > 0) {
       const matchedTags = profile.dietaryTags.filter((tag) =>
-        dish.dietaryTags.includes(tag)
+        dish.dietaryTags.some((dt) => dt.toLowerCase().includes(tag.toLowerCase()))
       );
       if (matchedTags.length > 0) {
         score += Math.min(28, matchedTags.length * 14);
         reasons.push(`Fits ${matchedTags.join(', ')}`);
       }
-    } else if (dish.dietaryTags.length >= 2) {
-      score += 6;
     }
 
     if (dish.spice === profile.spiceTolerance) {
       score += 10;
-      reasons.push(`Matches ${profile.spiceTolerance} spice`);
+      reasons.push(`Matches ${profile.spiceTolerance} spice preference`);
     }
 
-    const maxBudget = currency.budgetCeilings[profile.budgetTier] ?? 22;
-    if (dish.price <= maxBudget) {
-      score += 10;
-      reasons.push(`Within ${profile.budgetTier} budget`);
-    } else {
-      const overRatio = (dish.price - maxBudget) / Math.max(1, maxBudget);
-      score -= Math.min(14, Math.round(overRatio * 18));
+    const maxBudget = currency.budgetCeilings[profile.budgetTier] ?? 28;
+    if (dish.price > 0) {
+      if (dish.price <= maxBudget) {
+        score += 10;
+        reasons.push(`Within ${profile.budgetTier} budget`);
+      } else {
+        const overRatio = (dish.price - maxBudget) / Math.max(1, maxBudget);
+        score -= Math.min(14, Math.round(overRatio * 18));
+      }
     }
 
-    if (dish.proteinGrams >= 25) {
+    if (typeof dish.proteinGrams === 'number' && dish.proteinGrams >= 25) {
       score += 4;
     }
 
     if (reasons.length === 0) {
-      reasons.push(`${restaurant.cuisine} local favorite`);
+      reasons.push(`Verified ${restaurant.cuisine} menu item`);
     }
 
     return {
@@ -96,110 +105,148 @@ export class RecommendationService {
     userLng: number,
     profile: UserProfile,
     sortMode: 'recommended_nearby' | 'nearest_only' | 'top_rated' = 'recommended_nearby',
-    currency: CurrencyProfile = CURRENCY_BY_COUNTRY['US']
+    currency: CurrencyProfile = CURRENCY_BY_COUNTRY['US'],
+    userPastReviews: ReviewFeedback[] = []
   ): ScoredRestaurant[] {
     const weights = profile.modelWeights ?? this.defaultWeights;
 
-    const scored = restaurants.map((restaurant) => {
-      const distanceKm = this.haversineDistanceKm(
-        userLat,
-        userLng,
-        restaurant.lat,
-        restaurant.lng
-      );
-      const distanceMeters = Math.max(10, Math.round(distanceKm * 1000));
-      const etaMinutes = Math.max(2, Math.round(distanceKm * 3.2 + restaurant.prepMinutes * 0.25));
+    // Build user feedback affinity maps from genuine Firestore reviews
+    const likedRestaurants = new Set<string>();
+    const dislikedRestaurants = new Set<string>();
+    for (const rev of userPastReviews) {
+      if (rev.authorUid !== profile.uid) continue;
+      if (rev.matchSentiment === 'avoid_similar' || rev.rating <= 2) {
+        dislikedRestaurants.add(rev.restaurantId);
+      } else if (rev.rating >= 4 || rev.matchSentiment === 'exact_match' || rev.matchSentiment === 'liked') {
+        likedRestaurants.add(rev.restaurantId);
+      }
+    }
 
-      const rankedDishes = restaurant.dailyMenu
+    const scored = restaurants.map((restaurant) => {
+      const distanceKm = this.haversineDistanceKm(userLat, userLng, restaurant.lat, restaurant.lng);
+      const distanceMeters = Math.max(10, Math.round(distanceKm * 1000));
+      const routeDistanceKm =
+        typeof restaurant.routeDistanceMeters === 'number'
+          ? Number((restaurant.routeDistanceMeters / 1000).toFixed(2))
+          : null;
+
+      const etaMinutes =
+        typeof restaurant.routeDurationMinutes === 'number'
+          ? restaurant.routeDurationMinutes
+          : Math.max(2, Math.round(distanceKm * 3.2));
+      const etaSource: ScoredRestaurant['etaSource'] =
+        typeof restaurant.routeDurationMinutes === 'number' ? 'google_routes' : 'straight_line_estimate';
+
+      const verifiedDishes = restaurant.dailyMenu ?? [];
+      const rankedDishes = verifiedDishes
         .map((d) => this.scoreDish(d, restaurant, profile, currency))
         .sort((a, b) => b.score - a.score);
-      const topDish = rankedDishes[0];
+      const topDish = rankedDishes[0] ?? null;
 
-      // Feature vector scores [0..1]
+      const cuisineMatched =
+        profile.preferredCuisines.length > 0 &&
+        profile.preferredCuisines.some(
+          (c) =>
+            restaurant.cuisine.toLowerCase().includes(c.toLowerCase()) ||
+            c.toLowerCase().includes(restaurant.cuisine.toLowerCase())
+        );
+
       const cuisineScore =
-        profile.preferredCuisines.length === 0
-          ? 0.72
-          : profile.preferredCuisines.some(
-                (c) =>
-                  restaurant.cuisine.toLowerCase().includes(c.toLowerCase()) ||
-                  c.toLowerCase().includes(restaurant.cuisine.toLowerCase())
-              )
-            ? 1.0
-            : 0.35;
+        profile.preferredCuisines.length === 0 ? 0.65 : cuisineMatched ? 1.0 : 0.32;
 
+      const matchedDietary = profile.dietaryTags.filter((tag) =>
+        restaurant.dietaryOptions.some((opt) => opt.toLowerCase().includes(tag.toLowerCase()))
+      );
       const dietaryScore =
         profile.dietaryTags.length === 0
-          ? 0.78
-          : profile.dietaryTags.filter((t) => restaurant.dietaryOptions.includes(t)).length /
-            profile.dietaryTags.length;
+          ? 0.7
+          : restaurant.dietaryOptions.length === 0
+            ? 0.45
+            : matchedDietary.length / profile.dietaryTags.length;
 
-      // Exponential distance decay starting right at 10m
-      const distanceScore = Math.exp(-distanceKm / 2.4);
+      const effectiveKm = routeDistanceKm ?? distanceKm;
+      const distanceScore = Math.exp(-effectiveKm / 2.6);
 
       const ratingScore =
-        restaurant.rating > 0
-          ? Math.max(0.15, Math.min(1, (restaurant.rating - 3.2) / 1.8))
-          : 0.55;
+        typeof restaurant.rating === 'number' && restaurant.rating > 0
+          ? Math.max(0.15, Math.min(1, (restaurant.rating - 3.0) / 2.0))
+          : 0.5; // Neutral prior when provider does not supply a rating
 
-      const budgetDiff = Math.abs(
-        this.budgetTierIndex(restaurant.priceTier) - this.budgetTierIndex(profile.budgetTier)
-      );
-      const valueScore = Math.max(0.25, 1 - budgetDiff * 0.25);
+      const valueScore = restaurant.priceTier
+        ? Math.max(
+            0.25,
+            1 - Math.abs(this.budgetTierIndex(restaurant.priceTier) - this.budgetTierIndex(profile.budgetTier)) * 0.25
+          )
+        : 0.6;
+
+      let feedbackDelta = 0;
+      if (likedRestaurants.has(restaurant.id)) feedbackDelta += 0.08;
+      if (dislikedRestaurants.has(restaurant.id)) feedbackDelta -= 0.14;
 
       const combined =
         weights.cuisineWeight * cuisineScore +
         weights.dietaryWeight * dietaryScore +
         weights.distanceWeight * distanceScore +
         weights.ratingWeight * ratingScore +
-        weights.valueWeight * valueScore;
+        weights.valueWeight * valueScore +
+        feedbackDelta;
 
-      const matchScore = Math.max(40, Math.min(99, Math.round(combined * 100)));
+      const matchScore = Math.max(25, Math.min(99, Math.round(combined * 100)));
 
       const matchReasons: string[] = [];
+      if (matchedDietary.length > 0) {
+        matchReasons.push(`your ${matchedDietary.join(' & ')} preference`);
+      }
+      if (cuisineMatched) {
+        matchReasons.push(`your ${restaurant.cuisine} cuisine preference`);
+      }
+      if (restaurant.priceTier && restaurant.priceTier === profile.budgetTier) {
+        matchReasons.push(`your ${profile.budgetTier} budget`);
+      }
       if (distanceMeters <= 1500) {
-        matchReasons.push(`${formatDistanceLabel(distanceKm)} away`);
+        matchReasons.push(`close proximity (${formatDistanceLabel(distanceKm)})`);
       }
-      if (
-        profile.preferredCuisines.some((c) =>
-          restaurant.cuisine.toLowerCase().includes(c.toLowerCase())
-        )
-      ) {
-        matchReasons.push(`Matches ${restaurant.cuisine}`);
+      if (typeof restaurant.rating === 'number' && restaurant.rating >= 4.4) {
+        matchReasons.push(`strong customer rating (${restaurant.rating.toFixed(1)}★)`);
       }
-      const dietaryMatches = profile.dietaryTags.filter((t) =>
-        restaurant.dietaryOptions.includes(t)
-      );
-      if (dietaryMatches.length > 0) {
-        matchReasons.push(`${dietaryMatches.join(' & ')} options`);
+      if (likedRestaurants.has(restaurant.id)) {
+        matchReasons.push('your previous positive rating');
       }
-      if (restaurant.rating >= 4.4) {
-        matchReasons.push(`${restaurant.rating.toFixed(1)}★ rated`);
-      }
-      if (matchReasons.length === 0) {
-        matchReasons.push(`${restaurant.neighborhood} local spot`);
-      }
+
+      const recommendationSummary =
+        matchReasons.length > 0
+          ? `Recommended because it matches ${this.joinNaturalList(matchReasons)}.`
+          : `Nearby ${restaurant.cuisine} restaurant ${formatDistanceLabel(distanceKm)} away.`;
 
       return {
         restaurant,
         distanceKm,
         distanceMeters,
+        routeDistanceKm,
         etaMinutes,
+        etaSource,
         matchScore,
         topDish,
         rankedDishes,
         rank: 0,
         matchReasons,
+        recommendationSummary,
       };
     });
 
     if (sortMode === 'nearest_only') {
       scored.sort((a, b) => a.distanceMeters - b.distanceMeters || b.matchScore - a.matchScore);
     } else if (sortMode === 'top_rated') {
-      scored.sort((a, b) => b.restaurant.rating - a.restaurant.rating || a.distanceMeters - b.distanceMeters);
+      scored.sort(
+        (a, b) =>
+          (b.restaurant.rating ?? 0) - (a.restaurant.rating ?? 0) ||
+          b.restaurant.reviewCount - a.restaurant.reviewCount ||
+          a.distanceMeters - b.distanceMeters
+      );
     } else {
       scored.sort((a, b) => {
-        const aComposite = a.matchScore * 0.62 + Math.exp(-a.distanceKm / 2.2) * 38;
-        const bComposite = b.matchScore * 0.62 + Math.exp(-b.distanceKm / 2.2) * 38;
+        const aComposite = a.matchScore * 0.65 + Math.exp(-a.distanceKm / 2.2) * 35;
+        const bComposite = b.matchScore * 0.65 + Math.exp(-b.distanceKm / 2.2) * 35;
         return bComposite - aComposite;
       });
     }
@@ -210,26 +257,42 @@ export class RecommendationService {
     }));
   }
 
-  retrainWeightsFromFeedback(
+  /**
+   * Adjusts personal preference weights via bounded step updates after user feedback.
+   */
+  updateWeightsFromFeedback(
     current: ModelWeights,
     restaurant: Restaurant,
     profile: UserProfile,
-    helpfulVote: 'up' | 'down',
+    matchChoice: MatchFeedbackChoice,
     rating: number
   ): ModelWeights {
     const lr = 0.025;
-    const signal = helpfulVote === 'up' && rating >= 4 ? 1 : rating <= 2 || helpfulVote === 'down' ? -0.6 : 0.3;
+    const signal =
+      matchChoice === 'exact_match' || (matchChoice === 'liked' && rating >= 4)
+        ? 1.0
+        : matchChoice === 'liked'
+          ? 0.55
+          : matchChoice === 'okay'
+            ? 0.1
+            : matchChoice === 'not_my_taste'
+              ? -0.45
+              : -0.85;
+
+    const cuisineHit = profile.preferredCuisines.some((c) =>
+      restaurant.cuisine.toLowerCase().includes(c.toLowerCase())
+    );
+    const dietaryHit = profile.dietaryTags.some((t) =>
+      restaurant.dietaryOptions.some((opt) => opt.toLowerCase().includes(t.toLowerCase()))
+    );
 
     const next: ModelWeights = {
-      cuisineWeight:
-        current.cuisineWeight +
-        (profile.preferredCuisines.includes(restaurant.cuisine) ? lr * signal : 0),
-      dietaryWeight:
-        current.dietaryWeight +
-        (profile.dietaryTags.some((t) => restaurant.dietaryOptions.includes(t)) ? lr * signal : 0),
-      distanceWeight: current.distanceWeight + lr * 0.5 * signal,
-      ratingWeight: current.ratingWeight + (rating >= 4 ? lr * 0.7 : 0),
-      valueWeight: current.valueWeight + (restaurant.priceTier === profile.budgetTier ? lr * 0.6 * signal : 0),
+      cuisineWeight: current.cuisineWeight + (cuisineHit ? lr * signal : 0),
+      dietaryWeight: current.dietaryWeight + (dietaryHit ? lr * signal : 0),
+      distanceWeight: current.distanceWeight + lr * 0.4 * signal,
+      ratingWeight: current.ratingWeight + (rating >= 4 ? lr * 0.6 : rating <= 2 ? -lr * 0.4 : 0),
+      valueWeight:
+        current.valueWeight + (restaurant.priceTier === profile.budgetTier ? lr * 0.6 * signal : 0),
     };
 
     const clamped = {
@@ -258,5 +321,11 @@ export class RecommendationService {
 
   private budgetTierIndex(tier: PriceTier): number {
     return tier === '$' ? 1 : tier === '$$' ? 2 : tier === '$$$' ? 3 : 4;
+  }
+
+  private joinNaturalList(items: string[]): string {
+    if (items.length <= 1) return items[0] ?? '';
+    if (items.length === 2) return `${items[0]} and ${items[1]}`;
+    return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
   }
 }

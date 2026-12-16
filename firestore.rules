@@ -43,8 +43,8 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'uid', 'email', 'displayName', 'preferredCuisines', 'dietaryTags',
-        'budgetTier', 'spiceTolerance', 'modelWeights', 'feedbackCount',
-        'createdAt', 'updatedAt'
+        'budgetTier', 'spiceTolerance', 'preferredCurrencyCode', 'modelWeights',
+        'feedbackCount', 'createdAt', 'updatedAt'
       ])
       && data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128
       && data.email is string && data.email.size() <= 200
@@ -55,6 +55,7 @@ service cloud.firestore {
       && (data.dietaryTags.size() == 0 || data.dietaryTags[0] is string)
       && data.budgetTier in ['$', '$$', '$$$', '$$$$']
       && data.spiceTolerance in ['mild', 'medium', 'bold']
+      && (!('preferredCurrencyCode' in data) || (data.preferredCurrencyCode is string && data.preferredCurrencyCode.size() <= 8))
       && data.modelWeights is map
       && data.feedbackCount is number && data.feedbackCount >= 0
       && data.createdAt is timestamp
@@ -64,17 +65,16 @@ service cloud.firestore {
     function isValidRestaurant(data) {
       return data.keys().hasAll([
         'id', 'name', 'cuisine', 'neighborhood', 'address', 'lat', 'lng',
-        'priceTier', 'avgPrice', 'rating', 'reviewCount', 'sentimentScore',
-        'prepMinutes', 'spiceLevel', 'dietaryOptions', 'dailyMenu',
-        'dimensionScores', 'weeklyTrend', 'imageKey', 'isActive',
-        'ownerId', 'menuUpdatedAt', 'createdAt', 'updatedAt'
+        'rating', 'reviewCount', 'dietaryOptions', 'dailyMenu',
+        'isActive', 'ownerId', 'menuUpdatedAt', 'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
         'id', 'name', 'cuisine', 'neighborhood', 'address', 'lat', 'lng',
         'priceTier', 'avgPrice', 'rating', 'reviewCount', 'sentimentScore',
         'prepMinutes', 'spiceLevel', 'dietaryOptions', 'dailyMenu',
-        'dimensionScores', 'weeklyTrend', 'imageKey', 'isActive',
-        'ownerId', 'menuUpdatedAt', 'createdAt', 'updatedAt'
+        'hasVerifiedMenu', 'menuType', 'menuSource', 'hasVerifiedRating',
+        'dimensionScores', 'weeklyTrend', 'imageKey', 'currencyCode',
+        'isActive', 'ownerId', 'menuUpdatedAt', 'createdAt', 'updatedAt'
       ])
       && isValidId(data.id)
       && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
@@ -83,21 +83,16 @@ service cloud.firestore {
       && data.address is string && data.address.size() >= 1 && data.address.size() <= 200
       && data.lat is number && data.lat >= -90 && data.lat <= 90
       && data.lng is number && data.lng >= -180 && data.lng <= 180
-      && data.priceTier in ['$', '$$', '$$$', '$$$$']
-      && data.avgPrice is number && data.avgPrice >= 1 && data.avgPrice <= 100000
-      && data.rating is number && data.rating >= 0 && data.rating <= 5
+      && (!('priceTier' in data) || data.priceTier == null || data.priceTier in ['$', '$$', '$$$', '$$$$'])
+      && (!('avgPrice' in data) || data.avgPrice == null || (data.avgPrice is number && data.avgPrice >= 1 && data.avgPrice <= 100000))
+      && (data.rating == null || (data.rating is number && data.rating >= 0 && data.rating <= 5))
       && data.reviewCount is number && data.reviewCount >= 0
-      && data.sentimentScore is number && data.sentimentScore >= 0 && data.sentimentScore <= 100
-      && data.prepMinutes is number && data.prepMinutes >= 1 && data.prepMinutes <= 180
-      && data.spiceLevel in ['mild', 'medium', 'bold']
       && data.dietaryOptions is list && data.dietaryOptions.size() <= 10
       && (data.dietaryOptions.size() == 0 || data.dietaryOptions[0] is string)
-      && data.dailyMenu is list && data.dailyMenu.size() >= 1 && data.dailyMenu.size() <= 12
-      && data.dailyMenu[0] is map
-      && data.dimensionScores is map
-      && data.weeklyTrend is list && data.weeklyTrend.size() <= 7
-      && (data.weeklyTrend.size() == 0 || data.weeklyTrend[0] is number)
-      && data.imageKey is string && data.imageKey.size() <= 80
+      && data.dailyMenu is list && data.dailyMenu.size() <= 12
+      && (data.dailyMenu.size() == 0 || data.dailyMenu[0] is map)
+      && (!('menuType' in data) || data.menuType in ['daily', 'regular', 'unavailable'])
+      && (!('menuSource' in data) || data.menuSource in ['owner', 'admin', 'provider', 'none'])
       && data.isActive is bool
       && data.ownerId is string && data.ownerId.size() <= 128
       && data.menuUpdatedAt is timestamp
@@ -112,20 +107,36 @@ service cloud.firestore {
         'dietaryMatch', 'isPublished', 'createdAt'
       ])
       && data.keys().hasOnly([
-        'restaurantId', 'restaurantName', 'dishName', 'authorUid',
-        'authorName', 'rating', 'helpfulVote', 'comment',
+        'restaurantId', 'restaurantName', 'dishName', 'isUserSubmittedDish',
+        'authorUid', 'authorName', 'rating', 'tasteRating', 'portionRating',
+        'valueRating', 'matchSentiment', 'helpfulVote', 'comment',
         'dietaryMatch', 'isPublished', 'createdAt'
       ])
       && isValidId(data.restaurantId)
       && data.restaurantName is string && data.restaurantName.size() >= 1 && data.restaurantName.size() <= 120
       && data.dishName is string && data.dishName.size() >= 1 && data.dishName.size() <= 120
+      && (!('isUserSubmittedDish' in data) || data.isUserSubmittedDish is bool)
       && data.authorUid is string && data.authorUid == request.auth.uid && data.authorUid.size() <= 128
       && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
       && data.rating is number && data.rating >= 1 && data.rating <= 5
+      && (!('tasteRating' in data) || (data.tasteRating is number && data.tasteRating >= 1 && data.tasteRating <= 5))
+      && (!('portionRating' in data) || (data.portionRating is number && data.portionRating >= 1 && data.portionRating <= 5))
+      && (!('valueRating' in data) || (data.valueRating is number && data.valueRating >= 1 && data.valueRating <= 5))
+      && (!('matchSentiment' in data) || data.matchSentiment in ['exact_match', 'liked', 'okay', 'not_my_taste', 'avoid_similar'])
       && data.helpfulVote in ['up', 'down']
       && data.comment is string && data.comment.size() <= 600
       && data.dietaryMatch is string && data.dietaryMatch.size() <= 60
       && data.isPublished is bool
+      && data.createdAt is timestamp;
+    }
+
+    function isValidRatingSnapshot(data) {
+      return data.keys().hasAll(['rating', 'reviewCount', 'recordedAtMs', 'source', 'createdAt'])
+      && data.keys().hasOnly(['rating', 'reviewCount', 'recordedAtMs', 'source', 'createdAt'])
+      && data.rating is number && data.rating >= 0 && data.rating <= 5
+      && data.reviewCount is number && data.reviewCount >= 0
+      && data.recordedAtMs is number && data.recordedAtMs > 0
+      && data.source is string && data.source.size() <= 40
       && data.createdAt is timestamp;
     }
 
@@ -169,18 +180,15 @@ service cloud.firestore {
 
     // --- Collection Rules ---
 
-    // Connection ping document
     match /test/{docId} {
       allow get: if isSignedIn() && docId == 'connection';
     }
 
-    // Admins registry (read-only by self)
     match /admins/{adminId} {
       allow get: if isVerifiedUser() && request.auth.uid == adminId;
       allow list, create, update, delete: if false;
     }
 
-    // Private User Profiles & Adaptive ML Weights
     match /users/{userId} {
       allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin()) && isValidId(userId);
       allow list: if false;
@@ -199,24 +207,26 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'preferredCuisines', 'dietaryTags',
-          'budgetTier', 'spiceTolerance', 'modelWeights',
-          'feedbackCount', 'updatedAt'
+          'budgetTier', 'spiceTolerance', 'preferredCurrencyCode',
+          'modelWeights', 'feedbackCount', 'updatedAt'
         ]);
       allow delete: if false;
     }
 
-    // Restaurants Catalog & Real-Time Daily Menus
     match /restaurants/{restaurantId} {
       allow get: if isSignedIn() && isValidId(restaurantId) && existing().isActive == true;
       allow list: if isSignedIn() && resource.data.isActive == true;
+      // Verified users can register a discovered restaurant anchor record (with empty official menu unless admin)
       allow create: if isVerifiedUser()
         && isValidId(restaurantId)
         && isValidRestaurant(incoming())
         && incoming().id == restaurantId
         && incoming().ownerId == request.auth.uid
+        && (isAdmin() || incoming().dailyMenu.size() == 0)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().menuUpdatedAt == request.time;
+      // Official menu updates restricted strictly to restaurant owner or admin
       allow update: if isVerifiedUser()
         && isValidId(restaurantId)
         && isValidRestaurant(incoming())
@@ -227,21 +237,33 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
-            incoming().menuUpdatedAt == request.time
+            existing().ownerId == request.auth.uid
+            && incoming().menuUpdatedAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'dailyMenu', 'dietaryOptions', 'avgPrice', 'menuUpdatedAt', 'updatedAt'
+              'dailyMenu', 'dietaryOptions', 'avgPrice', 'hasVerifiedMenu',
+              'menuType', 'menuSource', 'currencyCode', 'menuUpdatedAt', 'updatedAt'
             ])
           ) ||
           (
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'rating', 'reviewCount', 'sentimentScore', 'dimensionScores', 'weeklyTrend', 'updatedAt'
+              'rating', 'reviewCount', 'hasVerifiedRating', 'updatedAt'
             ])
           )
         );
       allow delete: if isAdmin() && isValidId(restaurantId);
+
+      // Historical rating snapshots collected over time
+      match /ratingHistory/{snapshotId} {
+        allow get, list: if isSignedIn() && isValidId(restaurantId) && isValidId(snapshotId);
+        allow create: if isVerifiedUser()
+          && isValidId(restaurantId)
+          && isValidId(snapshotId)
+          && isValidRatingSnapshot(incoming())
+          && incoming().createdAt == request.time;
+        allow update, delete: if isAdmin();
+      }
     }
 
-    // Live User Reviews & Feedback Submissions
     match /reviews/{reviewId} {
       allow get: if isSignedIn() && isValidId(reviewId) && (existing().isPublished == true || existing().authorUid == request.auth.uid);
       allow list: if isSignedIn() && (resource.data.isPublished == true || resource.data.authorUid == request.auth.uid);
@@ -259,12 +281,12 @@ service cloud.firestore {
         && incoming().restaurantId == existing().restaurantId
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'rating', 'helpfulVote', 'comment', 'dietaryMatch', 'isPublished'
+          'rating', 'tasteRating', 'portionRating', 'valueRating',
+          'matchSentiment', 'helpfulVote', 'comment', 'dietaryMatch', 'isPublished'
         ]);
       allow delete: if isVerifiedUser() && isValidId(reviewId) && (existing().authorUid == request.auth.uid || isAdmin());
     }
 
-    // Historical Migrated SQL Review Batches (10,400+ Reviews)
     match /reviewBatches/{batchId} {
       allow get: if isSignedIn() && isValidId(batchId) && existing().isArchived == true;
       allow list: if isSignedIn() && resource.data.isArchived == true;
@@ -276,7 +298,6 @@ service cloud.firestore {
       allow update, delete: if isAdmin() && isValidId(batchId);
     }
 
-    // System Migration Sentinel
     match /system/{docId} {
       allow get: if isSignedIn() && isValidId(docId);
       allow list: if false;

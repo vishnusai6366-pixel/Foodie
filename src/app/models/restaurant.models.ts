@@ -6,6 +6,7 @@ export interface CurrencyProfile {
   countryName: string;
   currencyCode: string;
   currencySymbol: string;
+  locale: string;
   usdMultiplier: number;
   roundTo: number;
   budgetCeilings: Record<PriceTier, number>;
@@ -15,14 +16,20 @@ export interface CurrencyProfile {
 export interface DailyDish {
   id: string;
   name: string;
-  category: 'Signature' | 'Bowl' | 'Grill' | 'Plant-Based' | 'Chef Special' | 'Dessert';
+  category: 'Signature' | 'Bowl' | 'Grill' | 'Plant-Based' | 'Chef Special' | 'Dessert' | 'Main';
   price: number;
-  calories: number;
-  proteinGrams: number;
+  originalPrice?: number;
+  currencyCode?: string;
+  calories?: number | null;
+  proteinGrams?: number | null;
   spice: SpiceLevel;
   dietaryTags: string[];
+  dietaryClassification?: 'vegetarian' | 'non-vegetarian' | 'vegan' | 'unknown';
   availableToday: boolean;
   description: string;
+  photoUrl?: string;
+  source?: 'owner' | 'admin' | 'provider';
+  updatedAt?: unknown;
 }
 
 export interface DimensionScores {
@@ -33,11 +40,19 @@ export interface DimensionScores {
   dietaryClarity: number;
 }
 
+export interface RestaurantPhoto {
+  url: string;
+  widthPx?: number;
+  heightPx?: number;
+  attributions: Array<{ displayName: string; uri?: string }>;
+}
+
 export interface GoogleReviewSnippet {
   author: string;
   rating: number;
   text: string;
   relativeTime?: string;
+  publishTime?: string;
 }
 
 export interface Restaurant {
@@ -48,18 +63,23 @@ export interface Restaurant {
   address: string;
   lat: number;
   lng: number;
-  priceTier: PriceTier;
-  avgPrice: number;
-  rating: number;
+  priceTier: PriceTier | null;
+  avgPrice: number | null;
+  rating: number | null;
   reviewCount: number;
-  sentimentScore: number;
-  prepMinutes: number;
-  spiceLevel: SpiceLevel;
+  sentimentScore?: number | null;
+  prepMinutes?: number | null;
+  spiceLevel?: SpiceLevel;
   dietaryOptions: string[];
   dailyMenu: DailyDish[];
-  dimensionScores: DimensionScores;
-  weeklyTrend: number[];
-  imageKey: string;
+  hasVerifiedMenu?: boolean;
+  menuType?: 'daily' | 'regular' | 'unavailable';
+  menuSource?: 'owner' | 'admin' | 'provider' | 'none';
+  hasVerifiedRating?: boolean;
+  dimensionScores?: DimensionScores;
+  weeklyTrend?: number[];
+  photos?: RestaurantPhoto[];
+  imageKey?: string;
   isActive: boolean;
   ownerId: string;
   source?: 'google_places' | 'google_maps_grounding' | 'openstreetmap' | 'firestore';
@@ -68,6 +88,17 @@ export interface Restaurant {
   currencySymbol?: string;
   priceRangeLabel?: string;
   openNow?: boolean | null;
+  openingHours?: string[];
+  phoneNumber?: string;
+  servesVegetarianFood?: boolean | null;
+  goodForGroups?: boolean | null;
+  goodForChildren?: boolean | null;
+  dineIn?: boolean | null;
+  takeout?: boolean | null;
+  delivery?: boolean | null;
+  routeDistanceMeters?: number | null;
+  routeDurationMinutes?: number | null;
+  lastFetchedAt?: string;
   googleMapsUri?: string;
   websiteUri?: string;
   editorialSummary?: string;
@@ -93,20 +124,33 @@ export interface UserProfile {
   dietaryTags: string[];
   budgetTier: PriceTier;
   spiceTolerance: SpiceLevel;
+  preferredCurrencyCode?: string;
   modelWeights: ModelWeights;
   feedbackCount: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
 
+export type MatchFeedbackChoice =
+  | 'exact_match'
+  | 'liked'
+  | 'okay'
+  | 'not_my_taste'
+  | 'avoid_similar';
+
 export interface ReviewFeedback {
   id?: string;
   restaurantId: string;
   restaurantName: string;
   dishName: string;
+  isUserSubmittedDish?: boolean;
   authorUid: string;
   authorName: string;
   rating: number;
+  tasteRating?: number;
+  portionRating?: number;
+  valueRating?: number;
+  matchSentiment?: MatchFeedbackChoice;
   helpfulVote: 'up' | 'down';
   comment: string;
   dietaryMatch: string;
@@ -114,21 +158,12 @@ export interface ReviewFeedback {
   createdAt?: unknown;
 }
 
-export interface ReviewBatch {
+export interface RatingSnapshot {
   id?: string;
-  batchIndex: number;
+  rating: number;
   reviewCount: number;
-  avgRating: number;
-  topCuisines: Array<{ cuisine: string; count: number; avgRating: number }>;
-  sampleReviews: Array<{
-    restaurantName: string;
-    dishName: string;
-    rating: number;
-    comment: string;
-    dietaryTag: string;
-  }>;
-  isArchived: boolean;
-  migratedByUid: string;
+  recordedAtMs: number;
+  source: string;
   createdAt?: unknown;
 }
 
@@ -142,12 +177,15 @@ export interface ScoredRestaurant {
   restaurant: Restaurant;
   distanceKm: number;
   distanceMeters: number;
-  etaMinutes: number;
+  routeDistanceKm?: number | null;
+  etaMinutes: number | null;
+  etaSource: 'google_routes' | 'straight_line_estimate';
   matchScore: number;
-  topDish: ScoredDish;
+  topDish: ScoredDish | null;
   rankedDishes: ScoredDish[];
   rank: number;
   matchReasons: string[];
+  recommendationSummary: string;
 }
 
 export interface CityHub {
@@ -162,27 +200,37 @@ export interface CityHub {
 export interface AiDishPick {
   restaurantId: string;
   restaurantName: string;
-  dishName: string;
-  price: number;
+  dishName?: string;
+  price?: number | null;
+  priceLabel?: string;
   dietaryFit: string;
   reason: string;
+  verifiedMenuBacked: boolean;
 }
 
 export interface AiRecommendationResponse {
   headline: string;
   summary: string;
   picks: AiDishPick[];
+  comparisons?: string[];
+  limitations?: string;
   diningTip: string;
-  modelUsed?: string;
-  groundedSources?: Array<{ name?: string; url: string }>;
+  generatedAt: string;
+  modelUsed: string;
 }
 
 export interface AiRestaurantAnalysis {
-  executiveSummary: string;
-  standoutDish: string;
-  dietaryAssessment: string;
-  sentimentDrivers: string[];
-  valueVerdict: string;
-  modelUsed?: string;
-  groundedSources?: Array<{ name?: string; url: string }>;
+  overview: string;
+  whatCustomersAppreciate: string[];
+  commonComplaints: string[];
+  recommendedDishes: Array<{ dishName: string; reason: string; priceLabel?: string }>;
+  budgetSuitability: string;
+  dietaryConsiderations: string;
+  serviceAndWaitTime: string;
+  suitabilityForUser: string;
+  thingsToKnowBeforeVisiting: string[];
+  overallRecommendation: string;
+  informationSourcesAndLimitations: string;
+  generatedAt: string;
+  modelUsed: string;
 }

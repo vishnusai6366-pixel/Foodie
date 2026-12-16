@@ -13,6 +13,7 @@ import {
 import { isPlatformBrowser } from '@angular/common';
 import { GoogleMap, MapAdvancedMarker, MapInfoWindow } from '@angular/google-maps';
 import type { ScoredRestaurant } from '../models/restaurant.models';
+import { formatDistanceLabel, formatIsoPrice } from '../utils/currency.util';
 
 interface MapsGlobalNamespace {
   importLibrary?: (libraryName: string) => Promise<unknown>;
@@ -33,18 +34,18 @@ type MapsWindow = Window & {
   standalone: true,
   imports: [GoogleMap, MapAdvancedMarker, MapInfoWindow],
   template: `
-    <div class="rounded-2xl bg-white border border-stone-200/80 overflow-hidden">
+    <div class="rounded-2xl bg-white border border-stone-200/80 overflow-hidden shadow-xs">
       <div class="px-5 py-4 border-b border-stone-200/80 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p class="text-xs font-medium text-stone-500">Live Proximity Map · {{ locationLabel() }}</p>
+          <p class="text-xs font-medium text-stone-500">Proximity Map · {{ locationLabel() }}</p>
           <h3 class="font-display text-xl font-semibold text-stone-900">
-            Closest Recommended Restaurants
+            Nearby Restaurants on Map
           </h3>
         </div>
         <div class="flex items-center gap-2 text-xs text-stone-600">
-          <span class="font-mono tabular-nums">{{ visiblePins().length }} nearby pins</span>
+          <span class="font-stats font-semibold tabular-nums">{{ visiblePins().length }} pins</span>
           <span aria-hidden="true">·</span>
-          <span>Click any pin to inspect menu or navigate</span>
+          <span>Click any pin to view details or open directions</span>
         </div>
       </div>
 
@@ -67,21 +68,36 @@ type MapsWindow = Window & {
             }
             <map-info-window>
               @if (activeInfo(); as info) {
-                <div class="p-1 max-w-[240px] text-stone-900">
+                <div class="p-1.5 max-w-[250px] text-stone-900">
                   <p class="text-[11px] font-semibold text-[#C83228] mb-0.5">
-                    #{{ info.rank }} Nearby Match · {{ info.distanceKm.toFixed(1) }} km
+                    #{{ info.rank }} · {{ formatDist(info.distanceKm) }}
+                    @if (info.routeDistanceKm != null) {
+                      <span> ({{ info.routeDistanceKm }} km route)</span>
+                    }
                   </p>
                   <p class="font-semibold text-sm leading-snug mb-1">{{ info.restaurant.name }}</p>
-                  <p class="text-xs text-stone-600 mb-2">
-                    Top dish: {{ info.topDish.dish.name }} (\${{ info.topDish.dish.price }})
+                  <p class="text-xs text-stone-600 mb-1">
+                    {{ info.restaurant.cuisine }}
+                    @if (info.restaurant.rating != null) {
+                      <span> · {{ info.restaurant.rating.toFixed(1) }}★ ({{ info.restaurant.reviewCount }})</span>
+                    }
                   </p>
-                  <div class="flex items-center gap-2">
+                  @if (info.topDish; as top) {
+                    <p class="text-xs text-stone-700 mb-2">
+                      Verified dish: {{ top.dish.name }} ({{ formatDishPrice(top.dish.price, top.dish.currencyCode || info.restaurant.currencyCode) }})
+                    </p>
+                  } @else if (info.restaurant.priceRangeLabel) {
+                    <p class="text-xs text-stone-700 mb-2">
+                      Typical cost: {{ info.restaurant.priceRangeLabel }}
+                    </p>
+                  }
+                  <div class="flex items-center gap-2 pt-1">
                     <button
                       type="button"
                       (click)="selectRestaurant.emit(info)"
                       class="px-2.5 py-1 rounded-md bg-stone-900 text-white text-xs font-medium"
                     >
-                      Menu &amp; Charts
+                      Details
                     </button>
                     <a
                       [href]="directionsUrl(info)"
@@ -98,34 +114,31 @@ type MapsWindow = Window & {
           </google-map>
         </div>
       } @else {
-        <!-- Interactive Proximity Spatial Radar + Direct Google Maps Navigation -->
+        <!-- Interactive Proximity Spatial Radar Fallback + Direct Google Maps Navigation -->
         <div class="grid grid-cols-1 lg:grid-cols-12">
-          <div class="lg:col-span-7 relative bg-[#FAF9F6] p-4 sm:p-6 flex items-center justify-center min-h-[380px] border-b lg:border-b-0 lg:border-r border-stone-200/80">
+          <div class="lg:col-span-7 relative bg-[#FAF8F5] p-4 sm:p-6 flex flex-col items-center justify-center min-h-[380px] border-b lg:border-b-0 lg:border-r border-stone-200/80">
             <svg viewBox="0 0 420 340" class="w-full max-w-[440px] h-auto" role="img" aria-label="Interactive nearby restaurant distance map">
-              <!-- Distance Rings -->
               <circle cx="210" cy="170" r="140" fill="#FFFFFF" stroke="#E7E5E4" stroke-width="1" />
               <circle cx="210" cy="170" r="95" fill="none" stroke="#E7E5E4" stroke-dasharray="4 4" stroke-width="1" />
               <circle cx="210" cy="170" r="50" fill="none" stroke="#E7E5E4" stroke-dasharray="4 4" stroke-width="1" />
 
-              <text x="210" y="116" text-anchor="middle" class="fill-stone-400 text-[9px] font-mono">1.5 km</text>
-              <text x="210" y="71" text-anchor="middle" class="fill-stone-400 text-[9px] font-mono">3.0 km</text>
-              <text x="210" y="26" text-anchor="middle" class="fill-stone-400 text-[9px] font-mono">5.0 km</text>
+              <text x="210" y="116" text-anchor="middle" class="fill-stone-400 text-[9px] font-stats">1.5 km</text>
+              <text x="210" y="71" text-anchor="middle" class="fill-stone-400 text-[9px] font-stats">3.0 km</text>
+              <text x="210" y="26" text-anchor="middle" class="fill-stone-400 text-[9px] font-stats">5.0 km</text>
 
-              <!-- Crosshairs -->
               <line x1="70" y1="170" x2="350" y2="170" stroke="#F5F5F4" stroke-width="1" />
               <line x1="210" y1="30" x2="210" y2="310" stroke="#F5F5F4" stroke-width="1" />
 
-              <!-- User Origin Marker -->
               <circle cx="210" cy="170" r="9" fill="#1C1917" />
               <circle cx="210" cy="170" r="3.5" fill="#FFFFFF" />
               <text x="210" y="191" text-anchor="middle" class="fill-stone-800 text-[10px] font-semibold">You</text>
 
-              <!-- Plotted Nearby Restaurants -->
               @for (pin of radarPins(); track pin.item.restaurant.id) {
                 <g
                   class="cursor-pointer"
                   (click)="activeInfo.set(pin.item); selectRestaurant.emit(pin.item)"
                 >
+                  <title>#{{ pin.item.rank }} {{ pin.item.restaurant.name }} ({{ formatDist(pin.item.distanceKm) }})</title>
                   <circle
                     [attr.cx]="pin.x"
                     [attr.cy]="pin.y"
@@ -138,26 +151,34 @@ type MapsWindow = Window & {
                     [attr.x]="pin.x"
                     [attr.y]="pin.y + 3"
                     text-anchor="middle"
-                    [attr.class]="pin.item.rank === 1 ? 'fill-white text-[9px] font-mono font-bold' : 'fill-[#C83228] text-[9px] font-mono font-bold'"
+                    [attr.class]="pin.item.rank === 1 ? 'fill-white text-[9px] font-stats font-bold' : 'fill-[#C83228] text-[9px] font-stats font-bold'"
                   >
                     {{ pin.item.rank }}
                   </text>
                 </g>
               }
             </svg>
+            <p class="mt-2 text-[11px] text-stone-500 text-center">
+              @if (!mapsConfigured()) {
+                Proximity radar active (add GOOGLE_MAPS_API_KEY in .env to enable interactive Google Maps tiles).
+              } @else {
+                Interactive radar view (Google Maps JavaScript API unavailable or restricted for this key).
+              }
+            </p>
           </div>
 
-          <!-- Ranked Map Side Index with Direct Google Maps Navigation -->
-          <div class="lg:col-span-5 divide-y divide-stone-200/80 max-h-[380px] overflow-y-auto">
+          <div class="lg:col-span-5 divide-y divide-stone-200/80 max-h-[400px] overflow-y-auto">
             @for (item of visiblePins().slice(0, 8); track item.restaurant.id) {
               <div class="p-4 hover:bg-stone-50 transition-colors flex items-start justify-between gap-3">
                 <div class="min-w-0">
-                  <div class="flex items-center gap-2 text-xs text-stone-500 font-mono tabular-nums">
+                  <div class="flex flex-wrap items-center gap-1.5 text-xs text-stone-500 font-stats tabular-nums">
                     <span class="font-semibold text-[#C83228]">#{{ item.rank }}</span>
                     <span aria-hidden="true">·</span>
-                    <span>{{ item.distanceKm.toFixed(1) }} km</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{{ item.etaMinutes }} min</span>
+                    <span>{{ formatDist(item.distanceKm) }} straight-line</span>
+                    @if (item.etaMinutes != null) {
+                      <span aria-hidden="true">·</span>
+                      <span>~{{ item.etaMinutes }} min {{ item.etaSource === 'google_routes' ? 'drive' : 'est.' }}</span>
+                    }
                   </div>
                   <button
                     type="button"
@@ -174,7 +195,7 @@ type MapsWindow = Window & {
                   [href]="directionsUrl(item)"
                   target="_blank"
                   rel="noopener noreferrer"
-                  class="shrink-0 px-3 py-1.5 rounded-lg bg-[#C83228] hover:bg-[#AE271E] text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                  class="shrink-0 px-3 py-1.5 rounded-lg bg-[#C83228] hover:bg-[#AE271E] text-white text-xs font-semibold transition-colors whitespace-nowrap no-underline"
                 >
                   Navigate
                 </a>
@@ -196,6 +217,7 @@ export class RestaurantMapComponent {
   readonly locationLabel = input<string>('Nearby');
   readonly mapsApiKey = input<string>('');
   readonly mapsConfigured = input<boolean>(false);
+  readonly defaultCurrencyCode = input<string>('USD');
 
   readonly selectRestaurant = output<ScoredRestaurant>();
 
@@ -218,7 +240,6 @@ export class RestaurantMapComponent {
     mapId: 'DEMO_MAP_ID',
     disableDefaultUI: false,
     clickableIcons: false,
-    internalUsageAttributionIds: ['gmp_mcp_codeassist_v1_aistudio'],
   };
 
   readonly radarPins = computed(() => {
@@ -251,6 +272,14 @@ export class RestaurantMapComponent {
         void this.loadGoogleMapsScript(key);
       }
     });
+  }
+
+  formatDist(km: number): string {
+    return formatDistanceLabel(km);
+  }
+
+  formatDishPrice(price: number, currencyCode?: string): string {
+    return formatIsoPrice(price, currencyCode || this.defaultCurrencyCode());
   }
 
   private async loadGoogleMapsScript(apiKey: string): Promise<void> {

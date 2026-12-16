@@ -6,104 +6,15 @@ export const CURRENCY_BY_COUNTRY: Record<string, CurrencyProfile> = {
     countryName: 'India',
     currencyCode: 'INR',
     currencySymbol: '₹',
-    usdMultiplier: 22,
+    locale: 'en-IN',
+    usdMultiplier: 84,
     roundTo: 10,
-    budgetCeilings: { $: 250, $$: 480, $$$: 850, $$$$: 2500 },
+    budgetCeilings: { $: 350, $$: 700, $$$: 1400, $$$$: 3500 },
     budgetLabels: {
-      $: '₹ — Everyday Value (under ₹250)',
-      $$: '₹₹ — Casual Dining (₹250–₹480)',
-      $$$: '₹₹₹ — Elevated Bistro (₹480–₹850)',
-      $$$$: '₹₹₹₹ — Fine Dining (₹850+)',
-    },
-  },
-  GB: {
-    countryCode: 'GB',
-    countryName: 'United Kingdom',
-    currencyCode: 'GBP',
-    currencySymbol: '£',
-    usdMultiplier: 0.82,
-    roundTo: 1,
-    budgetCeilings: { $: 12, $$: 18, $$$: 28, $$$$: 80 },
-    budgetLabels: {
-      $: '£ — Everyday Value (under £12)',
-      $$: '££ — Casual Dining (£12–£18)',
-      $$$: '£££ — Elevated Bistro (£18–£28)',
-      $$$$: '££££ — Fine Dining (£28+)',
-    },
-  },
-  JP: {
-    countryCode: 'JP',
-    countryName: 'Japan',
-    currencyCode: 'JPY',
-    currencySymbol: '¥',
-    usdMultiplier: 110,
-    roundTo: 50,
-    budgetCeilings: { $: 1200, $$: 2200, $$$: 3800, $$$$: 12000 },
-    budgetLabels: {
-      $: '¥ — Everyday Value (under ¥1,200)',
-      $$: '¥¥ — Casual Dining (¥1,200–¥2,200)',
-      $$$: '¥¥¥ — Elevated Dining (¥2,200–¥3,800)',
-      $$$$: '¥¥¥¥ — Chef Tasting (¥3,800+)',
-    },
-  },
-  AE: {
-    countryCode: 'AE',
-    countryName: 'United Arab Emirates',
-    currencyCode: 'AED',
-    currencySymbol: 'AED ',
-    usdMultiplier: 3.4,
-    roundTo: 5,
-    budgetCeilings: { $: 45, $$: 80, $$$: 140, $$$$: 400 },
-    budgetLabels: {
-      $: 'AED — Everyday Value (under AED 45)',
-      $$: 'AED — Casual Dining (AED 45–80)',
-      $$$: 'AED — Elevated Dining (AED 80–140)',
-      $$$$: 'AED — Fine Dining (AED 140+)',
-    },
-  },
-  SG: {
-    countryCode: 'SG',
-    countryName: 'Singapore',
-    currencyCode: 'SGD',
-    currencySymbol: 'S$',
-    usdMultiplier: 1.25,
-    roundTo: 1,
-    budgetCeilings: { $: 15, $$: 25, $$$: 42, $$$$: 120 },
-    budgetLabels: {
-      $: 'S$ — Hawker & Value (under S$15)',
-      $$: 'S$ — Casual Dining (S$15–S$25)',
-      $$$: 'S$ — Elevated Dining (S$25–S$42)',
-      $$$$: 'S$ — Fine Dining (S$42+)',
-    },
-  },
-  AU: {
-    countryCode: 'AU',
-    countryName: 'Australia',
-    currencyCode: 'AUD',
-    currencySymbol: 'A$',
-    usdMultiplier: 1.45,
-    roundTo: 1,
-    budgetCeilings: { $: 20, $$: 30, $$$: 45, $$$$: 130 },
-    budgetLabels: {
-      $: 'A$ — Everyday Value (under A$20)',
-      $$: 'A$ — Casual Dining (A$20–A$30)',
-      $$$: 'A$ — Elevated Bistro (A$30–A$45)',
-      $$$$: 'A$ — Fine Dining (A$45+)',
-    },
-  },
-  CA: {
-    countryCode: 'CA',
-    countryName: 'Canada',
-    currencyCode: 'CAD',
-    currencySymbol: 'C$',
-    usdMultiplier: 1.35,
-    roundTo: 1,
-    budgetCeilings: { $: 18, $$: 26, $$$: 38, $$$$: 110 },
-    budgetLabels: {
-      $: 'C$ — Everyday Value (under C$18)',
-      $$: 'C$ — Casual Dining (C$18–C$26)',
-      $$$: 'C$ — Elevated Bistro (C$26–C$38)',
-      $$$$: 'C$ — Fine Dining (C$38+)',
+      $: 'Everyday Value (under ₹350)',
+      $$: 'Casual Dining (₹350–₹700)',
+      $$$: 'Elevated Dining (₹700–₹1,400)',
+      $$$$: 'Fine Dining (₹1,400+)',
     },
   },
   US: {
@@ -111,21 +22,161 @@ export const CURRENCY_BY_COUNTRY: Record<string, CurrencyProfile> = {
     countryName: 'United States',
     currencyCode: 'USD',
     currencySymbol: '$',
+    locale: 'en-US',
     usdMultiplier: 1,
     roundTo: 1,
-    budgetCeilings: { $: 14, $$: 22, $$$: 34, $$$$: 95 },
+    budgetCeilings: { $: 16, $$: 28, $$$: 50, $$$$: 120 },
     budgetLabels: {
-      $: '$ — Everyday Value (under $14)',
-      $$: '$$ — Casual Dining ($14–$22)',
-      $$$: '$$$ — Elevated Bistro ($22–$34)',
-      $$$$: '$$$$ — Chef Tasting ($34+)',
+      $: 'Everyday Value (under $16)',
+      $$: 'Casual Dining ($16–$28)',
+      $$$: 'Elevated Dining ($28–$50)',
+      $$$$: 'Fine Dining ($50+)',
+    },
+  },
+  GB: {
+    countryCode: 'GB',
+    countryName: 'United Kingdom',
+    currencyCode: 'GBP',
+    currencySymbol: '£',
+    locale: 'en-GB',
+    usdMultiplier: 0.79,
+    roundTo: 1,
+    budgetCeilings: { $: 13, $$: 22, $$$: 40, $$$$: 95 },
+    budgetLabels: {
+      $: 'Everyday Value (under £13)',
+      $$: 'Casual Dining (£13–£22)',
+      $$$: 'Elevated Dining (£22–£40)',
+      $$$$: 'Fine Dining (£40+)',
+    },
+  },
+  JP: {
+    countryCode: 'JP',
+    countryName: 'Japan',
+    currencyCode: 'JPY',
+    currencySymbol: '¥',
+    locale: 'ja-JP',
+    usdMultiplier: 150,
+    roundTo: 50,
+    budgetCeilings: { $: 1500, $$: 2800, $$$: 5500, $$$$: 15000 },
+    budgetLabels: {
+      $: 'Everyday Value (under ¥1,500)',
+      $$: 'Casual Dining (¥1,500–¥2,800)',
+      $$$: 'Elevated Dining (¥2,800–¥5,500)',
+      $$$$: 'Fine Dining (¥5,500+)',
+    },
+  },
+  AU: {
+    countryCode: 'AU',
+    countryName: 'Australia',
+    currencyCode: 'AUD',
+    currencySymbol: 'A$',
+    locale: 'en-AU',
+    usdMultiplier: 1.53,
+    roundTo: 1,
+    budgetCeilings: { $: 25, $$: 42, $$$: 75, $$$$: 180 },
+    budgetLabels: {
+      $: 'Everyday Value (under A$25)',
+      $$: 'Casual Dining (A$25–A$42)',
+      $$$: 'Elevated Dining (A$42–A$75)',
+      $$$$: 'Fine Dining (A$75+)',
+    },
+  },
+  CA: {
+    countryCode: 'CA',
+    countryName: 'Canada',
+    currencyCode: 'CAD',
+    currencySymbol: 'C$',
+    locale: 'en-CA',
+    usdMultiplier: 1.38,
+    roundTo: 1,
+    budgetCeilings: { $: 20, $$: 36, $$$: 65, $$$$: 150 },
+    budgetLabels: {
+      $: 'Everyday Value (under C$20)',
+      $$: 'Casual Dining (C$20–C$36)',
+      $$$: 'Elevated Dining (C$36–C$65)',
+      $$$$: 'Fine Dining (C$65+)',
+    },
+  },
+  SG: {
+    countryCode: 'SG',
+    countryName: 'Singapore',
+    currencyCode: 'SGD',
+    currencySymbol: 'S$',
+    locale: 'en-SG',
+    usdMultiplier: 1.34,
+    roundTo: 1,
+    budgetCeilings: { $: 18, $$: 32, $$$: 60, $$$$: 140 },
+    budgetLabels: {
+      $: 'Hawker & Value (under S$18)',
+      $$: 'Casual Dining (S$18–S$32)',
+      $$$: 'Elevated Dining (S$32–S$60)',
+      $$$$: 'Fine Dining (S$60+)',
+    },
+  },
+  AE: {
+    countryCode: 'AE',
+    countryName: 'United Arab Emirates',
+    currencyCode: 'AED',
+    currencySymbol: 'AED ',
+    locale: 'en-AE',
+    usdMultiplier: 3.67,
+    roundTo: 5,
+    budgetCeilings: { $: 45, $$: 90, $$$: 175, $$$$: 450 },
+    budgetLabels: {
+      $: 'Everyday Value (under AED 45)',
+      $$: 'Casual Dining (AED 45–90)',
+      $$$: 'Elevated Dining (AED 90–175)',
+      $$$$: 'Fine Dining (AED 175+)',
+    },
+  },
+  SA: {
+    countryCode: 'SA',
+    countryName: 'Saudi Arabia',
+    currencyCode: 'SAR',
+    currencySymbol: 'SAR ',
+    locale: 'en-SA',
+    usdMultiplier: 3.75,
+    roundTo: 5,
+    budgetCeilings: { $: 35, $$: 80, $$$: 160, $$$$: 400 },
+    budgetLabels: {
+      $: 'Everyday Value (under SAR 35)',
+      $$: 'Casual Dining (SAR 35–80)',
+      $$$: 'Elevated Dining (SAR 80–160)',
+      $$$$: 'Fine Dining (SAR 160+)',
     },
   },
 };
 
 const EUROZONE_COUNTRIES = new Set([
-  'FR', 'DE', 'IT', 'ES', 'NL', 'PT', 'BE', 'AT', 'IE', 'FI', 'GR', 'LU',
+  'FR', 'DE', 'IT', 'ES', 'NL', 'PT', 'BE', 'AT', 'IE', 'FI', 'GR', 'LU', 'SK', 'SI', 'EE', 'LV', 'LT', 'CY', 'MT', 'HR',
 ]);
+
+const LOCALE_BY_CURRENCY: Record<string, string> = {
+  INR: 'en-IN',
+  USD: 'en-US',
+  GBP: 'en-GB',
+  EUR: 'de-DE',
+  JPY: 'ja-JP',
+  AUD: 'en-AU',
+  CAD: 'en-CA',
+  SGD: 'en-SG',
+  AED: 'en-AE',
+  SAR: 'en-SA',
+};
+
+export const SUPPORTED_DISPLAY_CURRENCIES = [
+  { code: 'LOCAL', label: 'Local Currency (Auto)' },
+  { code: 'INR', label: 'INR (₹)' },
+  { code: 'USD', label: 'USD ($)' },
+  { code: 'GBP', label: 'GBP (£)' },
+  { code: 'EUR', label: 'EUR (€)' },
+  { code: 'JPY', label: 'JPY (¥)' },
+  { code: 'AUD', label: 'AUD (A$)' },
+  { code: 'CAD', label: 'CAD (C$)' },
+  { code: 'SGD', label: 'SGD (S$)' },
+  { code: 'AED', label: 'AED' },
+  { code: 'SAR', label: 'SAR' },
+] as const;
 
 export function getCurrencyForCountry(
   countryCode?: string,
@@ -138,17 +189,18 @@ export function getCurrencyForCountry(
   if (code && EUROZONE_COUNTRIES.has(code)) {
     return {
       countryCode: code,
-      countryName: countryName || 'Europe',
+      countryName: countryName || 'Eurozone',
       currencyCode: 'EUR',
       currencySymbol: '€',
+      locale: 'en-IE',
       usdMultiplier: 0.92,
       roundTo: 1,
-      budgetCeilings: { $: 13, $$: 20, $$$: 32, $$$$: 90 },
+      budgetCeilings: { $: 15, $$: 26, $$$: 45, $$$$: 110 },
       budgetLabels: {
-        $: '€ — Everyday Value (under €13)',
-        $$: '€€ — Casual Dining (€13–€20)',
-        $$$: '€€€ — Elevated Bistro (€20–€32)',
-        $$$$: '€€€€ — Fine Dining (€32+)',
+        $: 'Everyday Value (under €15)',
+        $$: 'Casual Dining (€15–€26)',
+        $$$: 'Elevated Dining (€26–€45)',
+        $$$$: 'Fine Dining (€45+)',
       },
     };
   }
@@ -159,15 +211,57 @@ export function getCurrencyForCountry(
   return fallback;
 }
 
-export function convertUsdToLocal(usdAmount: number, currency: CurrencyProfile): number {
-  const raw = usdAmount * currency.usdMultiplier;
-  const step = Math.max(1, currency.roundTo);
-  return Math.max(step, Math.round(raw / step) * step);
+export function formatIsoPrice(
+  amount: number,
+  currencyCode = 'USD',
+  locale?: string
+): string {
+  if (!Number.isFinite(amount)) return '';
+  const code = (currencyCode || 'USD').toUpperCase();
+  const resolvedLocale = locale || LOCALE_BY_CURRENCY[code] || 'en-US';
+  const hasDecimals = Math.abs(amount - Math.round(amount)) > 0.005;
+  const zeroDecimalCurrencies = new Set(['JPY', 'KRW', 'IDR', 'VND']);
+  const fractionDigits = zeroDecimalCurrencies.has(code) ? 0 : hasDecimals ? 2 : 0;
+
+  try {
+    return new Intl.NumberFormat(resolvedLocale, {
+      style: 'currency',
+      currency: code,
+      currencyDisplay: 'narrowSymbol',
+      minimumFractionDigits: fractionDigits,
+      maximumFractionDigits: fractionDigits,
+    }).format(amount);
+  } catch {
+    return `${code} ${amount.toFixed(fractionDigits)}`;
+  }
 }
 
 export function formatLocalPrice(amount: number, currency: CurrencyProfile): string {
-  const rounded = Math.round(amount);
-  return `${currency.currencySymbol}${rounded.toLocaleString()}`;
+  return formatIsoPrice(amount, currency.currencyCode, currency.locale);
+}
+
+export function convertAmountWithRates(
+  amount: number,
+  fromCurrencyCode: string,
+  toCurrencyCode: string,
+  ratesFromUsd: Record<string, number> | null
+): { amount: number; currencyCode: string; converted: boolean } {
+  const from = (fromCurrencyCode || 'USD').toUpperCase();
+  const to = (toCurrencyCode || from).toUpperCase();
+  if (from === to || to === 'LOCAL' || !ratesFromUsd) {
+    return { amount, currencyCode: from, converted: false };
+  }
+  const fromRate = from === 'USD' ? 1 : ratesFromUsd[from];
+  const toRate = to === 'USD' ? 1 : ratesFromUsd[to];
+  if (!fromRate || !toRate || !Number.isFinite(fromRate) || !Number.isFinite(toRate)) {
+    return { amount, currencyCode: from, converted: false };
+  }
+  const converted = (amount / fromRate) * toRate;
+  return {
+    amount: Math.round(converted * 100) / 100,
+    currencyCode: to,
+    converted: true,
+  };
 }
 
 export function formatDistanceLabel(distanceKm: number): string {
