@@ -1,0 +1,46 @@
+{
+  "name": "zomoto",
+  "version": "0.0.0",
+  "scripts": {
+    "ng": "ng",
+    "dev": "sh -c 'test -f dist/zomoto/server/server.mjs || npm run build; exec node dist/zomoto/server/server.mjs'",
+    "dev:ng": "PORT=3000 ng serve --host 0.0.0.0 --port 3000",
+    "start": "node dist/zomoto/server/server.mjs",
+    "build": "ng build",
+    "lint": "eslint firestore.rules && tsc -p tsconfig.app.json --noEmit",
+    "watch": "ng build --watch --configuration development",
+    "test": "ng test"
+  },
+  "private": true,
+  "dependencies": {
+    "@angular/common": "^22.1.0",
+    "@angular/compiler": "^22.1.0",
+    "@angular/core": "^22.1.0",
+    "@angular/forms": "^22.1.0",
+    "@angular/google-maps": "^22.3.4",
+    "@angular/platform-browser": "^22.1.0",
+    "@angular/platform-server": "^22.3.3",
+    "@angular/router": "^22.1.0",
+    "@angular/ssr": "^22.3.1",
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@google/genai": "^3.10.0",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/express": "^5.0.6",
+    "eslint": "^10.17.0",
+    "express": "^5.3.0",
+    "firebase": "^13.5.1",
+    "postcss": "^8.5.35",
+    "rxjs": "~7.8.0",
+    "tailwindcss": "^4.3.5",
+    "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@angular/build": "^22.1.8",
+    "@angular/cli": "^22.1.8",
+    "@angular/compiler-cli": "^22.1.0",
+    "jsdom": "^28.0.0",
+    "prettier": "^3.8.1",
+    "typescript": "~6.0.2",
+    "vitest": "^4.0.8"
+  }
+}

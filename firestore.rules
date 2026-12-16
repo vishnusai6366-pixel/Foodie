@@ -1,0 +1,291 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        ('email' in request.auth.token && request.auth.token.email.lower() == 'vishnusai6366@gmail.com')
+      );
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+        'uid', 'email', 'displayName', 'preferredCuisines', 'dietaryTags',
+        'budgetTier', 'spiceTolerance', 'modelWeights', 'feedbackCount',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'email', 'displayName', 'preferredCuisines', 'dietaryTags',
+        'budgetTier', 'spiceTolerance', 'modelWeights', 'feedbackCount',
+        'createdAt', 'updatedAt'
+      ])
+      && data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128
+      && data.email is string && data.email.size() <= 200
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+      && data.preferredCuisines is list && data.preferredCuisines.size() <= 8
+      && (data.preferredCuisines.size() == 0 || data.preferredCuisines[0] is string)
+      && data.dietaryTags is list && data.dietaryTags.size() <= 8
+      && (data.dietaryTags.size() == 0 || data.dietaryTags[0] is string)
+      && data.budgetTier in ['$', '$$', '$$$', '$$$$']
+      && data.spiceTolerance in ['mild', 'medium', 'bold']
+      && data.modelWeights is map
+      && data.feedbackCount is number && data.feedbackCount >= 0
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidRestaurant(data) {
+      return data.keys().hasAll([
+        'id', 'name', 'cuisine', 'neighborhood', 'address', 'lat', 'lng',
+        'priceTier', 'avgPrice', 'rating', 'reviewCount', 'sentimentScore',
+        'prepMinutes', 'spiceLevel', 'dietaryOptions', 'dailyMenu',
+        'dimensionScores', 'weeklyTrend', 'imageKey', 'isActive',
+        'ownerId', 'menuUpdatedAt', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'name', 'cuisine', 'neighborhood', 'address', 'lat', 'lng',
+        'priceTier', 'avgPrice', 'rating', 'reviewCount', 'sentimentScore',
+        'prepMinutes', 'spiceLevel', 'dietaryOptions', 'dailyMenu',
+        'dimensionScores', 'weeklyTrend', 'imageKey', 'isActive',
+        'ownerId', 'menuUpdatedAt', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+      && data.cuisine is string && data.cuisine.size() >= 1 && data.cuisine.size() <= 60
+      && data.neighborhood is string && data.neighborhood.size() >= 1 && data.neighborhood.size() <= 80
+      && data.address is string && data.address.size() >= 1 && data.address.size() <= 200
+      && data.lat is number && data.lat >= -90 && data.lat <= 90
+      && data.lng is number && data.lng >= -180 && data.lng <= 180
+      && data.priceTier in ['$', '$$', '$$$', '$$$$']
+      && data.avgPrice is number && data.avgPrice >= 1 && data.avgPrice <= 100000
+      && data.rating is number && data.rating >= 0 && data.rating <= 5
+      && data.reviewCount is number && data.reviewCount >= 0
+      && data.sentimentScore is number && data.sentimentScore >= 0 && data.sentimentScore <= 100
+      && data.prepMinutes is number && data.prepMinutes >= 1 && data.prepMinutes <= 180
+      && data.spiceLevel in ['mild', 'medium', 'bold']
+      && data.dietaryOptions is list && data.dietaryOptions.size() <= 10
+      && (data.dietaryOptions.size() == 0 || data.dietaryOptions[0] is string)
+      && data.dailyMenu is list && data.dailyMenu.size() >= 1 && data.dailyMenu.size() <= 12
+      && data.dailyMenu[0] is map
+      && data.dimensionScores is map
+      && data.weeklyTrend is list && data.weeklyTrend.size() <= 7
+      && (data.weeklyTrend.size() == 0 || data.weeklyTrend[0] is number)
+      && data.imageKey is string && data.imageKey.size() <= 80
+      && data.isActive is bool
+      && data.ownerId is string && data.ownerId.size() <= 128
+      && data.menuUpdatedAt is timestamp
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll([
+        'restaurantId', 'restaurantName', 'dishName', 'authorUid',
+        'authorName', 'rating', 'helpfulVote', 'comment',
+        'dietaryMatch', 'isPublished', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'restaurantId', 'restaurantName', 'dishName', 'authorUid',
+        'authorName', 'rating', 'helpfulVote', 'comment',
+        'dietaryMatch', 'isPublished', 'createdAt'
+      ])
+      && isValidId(data.restaurantId)
+      && data.restaurantName is string && data.restaurantName.size() >= 1 && data.restaurantName.size() <= 120
+      && data.dishName is string && data.dishName.size() >= 1 && data.dishName.size() <= 120
+      && data.authorUid is string && data.authorUid == request.auth.uid && data.authorUid.size() <= 128
+      && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+      && data.rating is number && data.rating >= 1 && data.rating <= 5
+      && data.helpfulVote in ['up', 'down']
+      && data.comment is string && data.comment.size() <= 600
+      && data.dietaryMatch is string && data.dietaryMatch.size() <= 60
+      && data.isPublished is bool
+      && data.createdAt is timestamp;
+    }
+
+    function isValidReviewBatch(data) {
+      return data.keys().hasAll([
+        'batchIndex', 'reviewCount', 'avgRating', 'topCuisines',
+        'sampleReviews', 'isArchived', 'migratedByUid', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'batchIndex', 'reviewCount', 'avgRating', 'topCuisines',
+        'sampleReviews', 'isArchived', 'migratedByUid', 'createdAt'
+      ])
+      && data.batchIndex is number && data.batchIndex >= 1 && data.batchIndex <= 100
+      && data.reviewCount is number && data.reviewCount >= 1 && data.reviewCount <= 2000
+      && data.avgRating is number && data.avgRating >= 1 && data.avgRating <= 5
+      && data.topCuisines is list && data.topCuisines.size() <= 10
+      && (data.topCuisines.size() == 0 || data.topCuisines[0] is map)
+      && data.sampleReviews is list && data.sampleReviews.size() <= 25
+      && (data.sampleReviews.size() == 0 || data.sampleReviews[0] is map)
+      && data.isArchived is bool
+      && data.migratedByUid is string && data.migratedByUid == request.auth.uid && data.migratedByUid.size() <= 128
+      && data.createdAt is timestamp;
+    }
+
+    function isValidMigrationStatus(data) {
+      return data.keys().hasAll([
+        'version', 'restaurantCount', 'historicalReviewCount',
+        'migratedByUid', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'version', 'restaurantCount', 'historicalReviewCount',
+        'migratedByUid', 'createdAt', 'updatedAt'
+      ])
+      && data.version is string && data.version.size() <= 40
+      && data.restaurantCount is number && data.restaurantCount >= 1
+      && data.historicalReviewCount is number && data.historicalReviewCount >= 10000
+      && data.migratedByUid is string && data.migratedByUid == request.auth.uid && data.migratedByUid.size() <= 128
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Connection ping document
+    match /test/{docId} {
+      allow get: if isSignedIn() && docId == 'connection';
+    }
+
+    // Admins registry (read-only by self)
+    match /admins/{adminId} {
+      allow get: if isVerifiedUser() && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // Private User Profiles & Adaptive ML Weights
+    match /users/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin()) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && (request.auth.uid == userId || isAdmin())
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'preferredCuisines', 'dietaryTags',
+          'budgetTier', 'spiceTolerance', 'modelWeights',
+          'feedbackCount', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Restaurants Catalog & Real-Time Daily Menus
+    match /restaurants/{restaurantId} {
+      allow get: if isSignedIn() && isValidId(restaurantId) && existing().isActive == true;
+      allow list: if isSignedIn() && resource.data.isActive == true;
+      allow create: if isVerifiedUser()
+        && isValidId(restaurantId)
+        && isValidRestaurant(incoming())
+        && incoming().id == restaurantId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().menuUpdatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(restaurantId)
+        && isValidRestaurant(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            incoming().menuUpdatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'dailyMenu', 'dietaryOptions', 'avgPrice', 'menuUpdatedAt', 'updatedAt'
+            ])
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'rating', 'reviewCount', 'sentimentScore', 'dimensionScores', 'weeklyTrend', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(restaurantId);
+    }
+
+    // Live User Reviews & Feedback Submissions
+    match /reviews/{reviewId} {
+      allow get: if isSignedIn() && isValidId(reviewId) && (existing().isPublished == true || existing().authorUid == request.auth.uid);
+      allow list: if isSignedIn() && (resource.data.isPublished == true || resource.data.authorUid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/restaurants/$(incoming().restaurantId));
+      allow update: if isVerifiedUser()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && (existing().authorUid == request.auth.uid || isAdmin())
+        && incoming().authorUid == existing().authorUid
+        && incoming().restaurantId == existing().restaurantId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'rating', 'helpfulVote', 'comment', 'dietaryMatch', 'isPublished'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(reviewId) && (existing().authorUid == request.auth.uid || isAdmin());
+    }
+
+    // Historical Migrated SQL Review Batches (10,400+ Reviews)
+    match /reviewBatches/{batchId} {
+      allow get: if isSignedIn() && isValidId(batchId) && existing().isArchived == true;
+      allow list: if isSignedIn() && resource.data.isArchived == true;
+      allow create: if isVerifiedUser()
+        && isValidId(batchId)
+        && isValidReviewBatch(incoming())
+        && incoming().migratedByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if isAdmin() && isValidId(batchId);
+    }
+
+    // System Migration Sentinel
+    match /system/{docId} {
+      allow get: if isSignedIn() && isValidId(docId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && docId == 'migration_v1'
+        && isValidMigrationStatus(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update, delete: if isAdmin() && isValidId(docId);
+    }
+  }
+}

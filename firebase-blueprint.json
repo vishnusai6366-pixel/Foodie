@@ -1,0 +1,294 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user dietary preferences, budget settings, and learned recommendation weights.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified user email address.",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "maxLength": 100
+        },
+        "preferredCuisines": {
+          "type": "array",
+          "description": "Preferred cuisine categories (max 8)."
+        },
+        "dietaryTags": {
+          "type": "array",
+          "description": "Dietary requirements such as Vegan, Vegetarian, Gluten-Free, Halal, Keto, High-Protein."
+        },
+        "budgetTier": {
+          "type": "string",
+          "enum": ["$", "$$", "$$$", "$$$$"],
+          "description": "Preferred price tier."
+        },
+        "spiceTolerance": {
+          "type": "string",
+          "enum": ["mild", "medium", "bold"],
+          "description": "Preferred spice level."
+        },
+        "modelWeights": {
+          "type": "object",
+          "description": "Adaptive preference weights updated continuously from user feedback."
+        },
+        "feedbackCount": {
+          "type": "number",
+          "description": "Total feedback and review submissions recorded for this user."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "preferredCuisines", "dietaryTags", "budgetTier", "spiceTolerance", "modelWeights", "feedbackCount", "createdAt", "updatedAt"]
+    },
+    "Restaurant": {
+      "title": "Restaurant",
+      "description": "Migrated restaurant venue with coordinates, daily menu items, dietary options, and aggregated review analytics.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "cuisine": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "neighborhood": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "priceTier": {
+          "type": "string",
+          "enum": ["$", "$$", "$$$", "$$$$"]
+        },
+        "avgPrice": {
+          "type": "number"
+        },
+        "rating": {
+          "type": "number"
+        },
+        "reviewCount": {
+          "type": "number"
+        },
+        "sentimentScore": {
+          "type": "number"
+        },
+        "prepMinutes": {
+          "type": "number"
+        },
+        "spiceLevel": {
+          "type": "string",
+          "enum": ["mild", "medium", "bold"]
+        },
+        "dietaryOptions": {
+          "type": "array"
+        },
+        "dailyMenu": {
+          "type": "array"
+        },
+        "dimensionScores": {
+          "type": "object"
+        },
+        "weeklyTrend": {
+          "type": "array"
+        },
+        "imageKey": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "menuUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "cuisine", "neighborhood", "address", "lat", "lng", "priceTier", "avgPrice", "rating", "reviewCount", "sentimentScore", "prepMinutes", "spiceLevel", "dietaryOptions", "dailyMenu", "dimensionScores", "weeklyTrend", "imageKey", "isActive", "ownerId", "menuUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "ReviewFeedback": {
+      "title": "ReviewFeedback",
+      "description": "User review or dish feedback submission used for continuous model retraining.",
+      "type": "object",
+      "properties": {
+        "restaurantId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "restaurantName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "dishName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "authorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "rating": {
+          "type": "number"
+        },
+        "helpfulVote": {
+          "type": "string",
+          "enum": ["up", "down"]
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "dietaryMatch": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["restaurantId", "restaurantName", "dishName", "authorUid", "authorName", "rating", "helpfulVote", "comment", "dietaryMatch", "isPublished", "createdAt"]
+    },
+    "ReviewBatch": {
+      "title": "ReviewBatch",
+      "description": "Migrated historical SQL review batch summarizing 1,000+ historical user reviews per batch.",
+      "type": "object",
+      "properties": {
+        "batchIndex": {
+          "type": "number"
+        },
+        "reviewCount": {
+          "type": "number"
+        },
+        "avgRating": {
+          "type": "number"
+        },
+        "topCuisines": {
+          "type": "array"
+        },
+        "sampleReviews": {
+          "type": "array"
+        },
+        "isArchived": {
+          "type": "boolean"
+        },
+        "migratedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["batchIndex", "reviewCount", "avgRating", "topCuisines", "sampleReviews", "isArchived", "migratedByUid", "createdAt"]
+    },
+    "MigrationStatus": {
+      "title": "MigrationStatus",
+      "description": "Idempotent migration metadata tracking migrated restaurant and review counts.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "restaurantCount": {
+          "type": "number"
+        },
+        "historicalReviewCount": {
+          "type": "number"
+        },
+        "migratedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["version", "restaurantCount", "historicalReviewCount", "migratedByUid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user preference profile and learned recommendation model weights."
+    },
+    "/restaurants/{restaurantId}": {
+      "schema": { "$ref": "#/entities/Restaurant" },
+      "description": "Migrated restaurant catalog with real-time daily menus, coordinates, and review analytics."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ReviewFeedback" },
+      "description": "Live user feedback and review submissions linked to restaurants."
+    },
+    "/reviewBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/ReviewBatch" },
+      "description": "Historical SQL review dataset batches migrated to Cloud Firestore."
+    },
+    "/system/{docId}": {
+      "schema": { "$ref": "#/entities/MigrationStatus" },
+      "description": "System migration sentinel document."
+    }
+  }
+}

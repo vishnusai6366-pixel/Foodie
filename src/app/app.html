@@ -1,0 +1,12 @@
+@if (!store.authReady()) {
+  <div class="min-h-screen bg-[#FAF9F6] text-stone-900 flex items-center justify-center px-4">
+    <div class="text-center space-y-2">
+      <p class="font-display text-3xl font-semibold tracking-tight text-stone-900">foodie</p>
+      <p class="text-sm text-stone-500">Connecting to Google Cloud session...</p>
+    </div>
+  </div>
+} @else if (!store.isSignedIn() || !store.isEmailVerified()) {
+  <app-login-gate />
+} @else {
+  <app-dashboard />
+}

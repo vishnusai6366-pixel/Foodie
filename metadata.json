@@ -1,0 +1,6 @@
+{
+  "name": "foodie",
+  "description": "Nearby restaurant discovery, real-time daily menus, cloud analytics, and Gemini culinary intelligence.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
